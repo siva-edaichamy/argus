@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>terriwatch · Perimeter</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%235292C7'/%3E%3Ccircle cx='16' cy='15' r='4.5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="ground"></div>
+
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" class="mark" aria-hidden="true">
+      <path d="M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z" />
+      <circle cx="16" cy="15" r="4.5" />
+    </svg>
+    <div>
+      <div class="name">terriwatch</div>
+      <div class="sub">Perimeter person detection · MEVA test range</div>
+    </div>
+  </div>
+
+  <div class="posture" id="posture">
+    <span class="posture-dot"></span>
+    <span class="posture-text">Perimeter secure</span>
+  </div>
+
+  <div class="chips">
+    <span class="chip" id="chip-cams" title="Cameras sending frames"><i></i><b>–/5</b> cameras</span>
+    <span class="chip" id="chip-det" title="Detector round trip (RF-DETR on Triton)"><i></i>detector <b>–</b></span>
+    <span class="chip" id="chip-bus" title="RabbitMQ zone-event stream"><i></i>event bus</span>
+  </div>
+
+  <div class="right">
+    <button class="icon-btn" id="btn-sound" title="Alert sound">
+      <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-theme" title="Light / dark">
+      <svg viewBox="0 0 24 24"><path d="M21 13.5A9 9 0 1 1 10.5 3a7 7 0 0 0 10.5 10.5z"/></svg>
+    </button>
+    <div class="clock"><div id="clock-time">--:--:--</div><div id="clock-date" class="muted"></div></div>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="wall" id="wall" aria-label="Camera wall"></section>
+
+  <aside class="queue" aria-label="Alarm queue">
+    <div class="queue-head">
+      <h2>Alarms</h2>
+      <div class="counts">
+        <span class="count crit" id="count-new" title="New">0</span>
+        <span class="count warn" id="count-ack" title="Acknowledged">0</span>
+      </div>
+    </div>
+    <div class="queue-list" id="queue"></div>
+    <details class="history">
+      <summary>Cleared <span id="count-clear">0</span></summary>
+      <div id="history"></div>
+    </details>
+    <div class="attrib">Footage: MEVA dataset by Kitware Inc. and IARPA (CC-BY-4.0). Describes people; never identifies them.</div>
+  </aside>
+</main>
+
+<div class="toasts" id="toasts" aria-live="assertive"></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card">
+    <button class="close" id="modal-close" aria-label="Close">×</button>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<template id="tpl-tile">
+  <article class="tile">
+    <div class="frame">
+      <img alt="">
+      <svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+      <div class="banner"><span class="pulse"></span><span class="banner-text">Person in zone</span></div>
+      <div class="offline">No signal</div>
+    </div>
+    <footer>
+      <span class="cam-id"></span>
+      <span class="cam-name"></span>
+      <span class="mode"></span>
+      <span class="live"><i></i><span class="fps"></span></span>
+    </footer>
+  </article>
+</template>
+
+<script src="app.js"></script>
+</body>
+</html>

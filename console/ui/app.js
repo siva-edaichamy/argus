@@ -1,0 +1,293 @@
+// terriwatch console. No framework, no network beyond tw-console and tw-vision.
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour12: false });
+const since = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s.toFixed(0)} s` : `${Math.floor(s / 60)} m ${Math.floor(s % 60)} s`; };
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+let VISION = "";
+let S = { cameras: [], alarms: [], occupied: {}, system: {} };
+let firstState = true;
+const known = new Set();     // alarm ids already announced
+const tiles = new Map();     // cam_id -> tile element
+let modalAlarm = null, modalCam = null;
+
+/* ---------- theme, sound, clock ---------- */
+const root = document.documentElement;
+root.dataset.theme = store.get("tw-theme", "dark");
+$("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("tw-theme", root.dataset.theme); };
+
+let soundOn = store.get("tw-sound", "1") === "1", audio = null;
+const soundBtn = $("#btn-sound");
+soundBtn.classList.toggle("off", !soundOn);
+soundBtn.onclick = () => { soundOn = !soundOn; store.set("tw-sound", soundOn ? "1" : "0"); soundBtn.classList.toggle("off", !soundOn); if (soundOn) chime(); };
+document.addEventListener("pointerdown", () => { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }, { once: true });
+function chime() {
+  if (!soundOn || !audio) return;
+  const t = audio.currentTime;
+  [[880, 0], [660, 0.18], [880, 0.36]].forEach(([f, dt]) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.value = f; o.connect(g); g.connect(audio.destination);
+    g.gain.setValueAtTime(0.0001, t + dt); g.gain.exponentialRampToValueAtTime(0.25, t + dt + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.16);
+    o.start(t + dt); o.stop(t + dt + 0.18);
+  });
+}
+
+setInterval(tickClock, 1000); tickClock();
+function tickClock() {
+  const d = new Date();
+  $("#clock-time").textContent = d.toLocaleTimeString([], { hour12: false });
+  $("#clock-date").textContent = d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " · " + d.toISOString().slice(11, 16) + "Z";
+  if (S.alarms.length) renderQueue(); // keep "in zone for" ticking
+}
+
+/* ---------- camera wall ---------- */
+function makeTile(cam, big = false) {
+  const t = $("#tpl-tile").content.firstElementChild.cloneNode(true);
+  t.dataset.cam = cam.cam;
+  $(".cam-id", t).textContent = cam.cam.replace("cam", "CAM ");
+  $(".cam-name", t).textContent = cam.name;
+  const mode = $(".mode", t); mode.textContent = cam.mode.toUpperCase(); mode.classList.toggle("ir", cam.mode === "ir");
+  $("img", t).src = `${VISION}/cams/${cam.cam}/mjpeg`;
+  $("img", t).alt = `${cam.name} live`;
+  const svg = $(".zones", t);
+  for (const z of cam.zones || []) {
+    if (z.id === "z-all") continue;
+    const p = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+    p.setAttribute("points", z.polygon.map(([x, y]) => `${x},${y}`).join(" "));
+    svg.appendChild(p);
+  }
+  if (!big) t.onclick = () => openModal({ cam: cam.cam });
+  return t;
+}
+
+function buildWall() {
+  const wall = $("#wall");
+  wall.innerHTML = "";
+  for (const cam of S.cameras) { const t = makeTile(cam); tiles.set(cam.cam, t); wall.appendChild(t); }
+  wall.appendChild(h("section", "spot", "")).id = "spot";
+}
+
+function tileState(t, cam) {
+  const open = S.alarms.find((a) => a.cam_id === cam.cam && a.state === "NEW");
+  const lit = !!S.occupied[cam.cam];
+  t.classList.toggle("lit", lit);
+  t.classList.toggle("pending", !!open);
+  t.classList.toggle("stale", cam.state !== "live");
+  const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
+  $(".banner-text", t).textContent = a ? `Person in zone · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside}` : ""}` : "Person in zone";
+  $(".fps", t).textContent = cam.state === "live" ? `${cam.fps.toFixed(0)} fps` : cam.state;
+}
+
+function renderWall() {
+  for (const cam of S.cameras) { const t = tiles.get(cam.cam); if (t) tileState(t, cam); }
+  const live = S.cameras.filter((c) => c.state === "live").length;
+  setChip("#chip-cams", live === S.cameras.length && live > 0, `${live}/${S.cameras.length || 5}`);
+  const dets = S.cameras.filter((c) => c.detector && c.state === "live").map((c) => c.det_ms);
+  setChip("#chip-det", dets.length > 0, dets.length ? `${Math.round(dets.reduce((a, b) => a + b, 0) / dets.length)} ms` : "off");
+  setChip("#chip-bus", S.system.bus);
+  renderSpot();
+  // posture
+  const p = $("#posture"), occ = Object.keys(S.occupied).length, nnew = S.alarms.filter((a) => a.state === "NEW").length;
+  p.className = "posture" + (occ ? " alarm" : nnew ? " pending" : "");
+  $(".posture-text", p).textContent = occ ? `Intrusion · ${occ} camera${occ > 1 ? "s" : ""}` : nnew ? `${nnew} alarm${nnew > 1 ? "s" : ""} to review` : "Perimeter secure";
+}
+
+function setChip(sel, ok, val) {
+  const c = $(sel); c.classList.toggle("ok", !!ok); c.classList.toggle("bad", !ok);
+  if (val != null) $("b", c).textContent = val;
+}
+
+function renderSpot() {
+  const spot = $("#spot"); if (!spot) return;
+  const a = S.alarms.find((x) => x.occupied && x.state !== "CLEARED") || S.alarms.find((x) => x.state === "NEW");
+  const key = a ? `${a.alarm_id}:${a.score}:${a.inside}:${a.state}` : `calm:${S.alarms.length}`;
+  if (spot.dataset.key === key && !a) return;
+  spot.dataset.key = key;
+  if (!a) {
+    const today = S.alarms.length, lat = S.alarms.map((x) => x.latency_s).filter((x) => x >= 0);
+    const med = lat.length ? lat.sort((x, y) => x - y)[Math.floor(lat.length / 2)] : null;
+    spot.innerHTML = `<h3>Site status</h3>
+      <div class="calm"><div>
+        <svg viewBox="0 0 80 80"><circle class="ring" cx="40" cy="40" r="30"/><circle class="ring b" cx="40" cy="40" r="30"/><circle class="core" cx="40" cy="40" r="7"/></svg>
+        <div class="big">All clear</div><div class="muted">No one in a protected zone</div></div></div>
+      <div class="stats">
+        <div class="stat"><b>${S.cameras.filter((c) => c.state === "live").length}</b><span>cameras live</span></div>
+        <div class="stat"><b>${today}</b><span>alarms this session</span></div>
+        <div class="stat"><b>${med == null ? "—" : med.toFixed(2) + " s"}</b><span>median alarm latency</span></div>
+      </div>`;
+    return;
+  }
+  spot.innerHTML = `<h3>${a.occupied ? "Live intrusion" : "Awaiting acknowledgment"}</h3>
+    <div class="spot-alarm">
+      <img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="person crop">
+      <div class="facts">
+        <div class="t">Person detected</div>
+        <div><b>${esc(a.cam_name)}</b></div>
+        <div class="muted">${esc(a.zones.join(", "))}</div>
+        <div class="muted">${fmtTime(a.raised_at)} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
+        <div class="muted">${a.mode === "ir" ? "Thermal: colour unavailable" : "Description pending"}</div>
+        <div style="margin-top:auto;display:flex;gap:8px">
+          ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
+          <button class="btn" data-open="${a.alarm_id}">View</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ---------- alarm queue ---------- */
+function card(a) {
+  const c = h("div", `card ${a.state}`);
+  c.dataset.id = a.alarm_id;
+  c.innerHTML = `<div class="thumb" style="background-image:url('/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}')"></div>
+    <div>
+      <div class="t">Person detected <span class="tag ${a.state}">${a.state === "ACKNOWLEDGED" ? "ack" : a.state.toLowerCase()}</span>
+        ${a.occupied ? `<span class="tag in">in zone</span>` : ""}</div>
+      <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.cam_name)}</div>
+      <div class="meta">${esc(a.zones.join(", "))} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
+      <div class="mono">${fmtTime(a.raised_at)} · ${a.occupied ? "in zone " + since(a.raised_at) : "latency " + a.latency_s.toFixed(2) + " s"}</div>
+      <div class="acts">
+        ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
+        ${a.state !== "CLEARED" ? `<button class="btn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
+      </div>
+    </div>`;
+  c._src = c.innerHTML;
+  return c;
+}
+
+function syncList(el, items, emptyText) {
+  const want = new Map(items.map((a) => [a.alarm_id, a]));
+  for (const node of [...el.children]) if (!want.has(node.dataset.id)) node.remove();
+  let prev = null;
+  for (const a of items) {
+    let node = el.querySelector(`[data-id="${a.alarm_id}"]`);
+    const fresh = card(a);
+    if (node) {  // update in place, and only when it changed, so a click mid-render isn't lost
+      if (node.className !== fresh.className) node.className = fresh.className;
+      if (node._src !== fresh._src) { node.innerHTML = fresh.innerHTML; node._src = fresh._src; }
+    } else node = fresh;
+    if (prev ? prev.nextSibling !== node : el.firstChild !== node) el.insertBefore(node, prev ? prev.nextSibling : el.firstChild);
+    prev = node;
+  }
+  const empty = el.querySelector(".empty");
+  if (!items.length && !empty && emptyText) el.appendChild(h("div", "empty", emptyText));
+  if (items.length && empty) empty.remove();
+}
+
+function renderQueue() {
+  const open = S.alarms.filter((a) => a.state !== "CLEARED")
+    .sort((x, y) => (x.state === "NEW") - (y.state === "NEW") || x.occupied - y.occupied || new Date(x.raised_at) - new Date(y.raised_at)).reverse();
+  const done = S.alarms.filter((a) => a.state === "CLEARED");
+  syncList($("#queue"), open, "No open alarms.<br>Zones are armed on all cameras.");
+  syncList($("#history"), done);
+  const n = open.filter((a) => a.state === "NEW").length;
+  $("#count-new").textContent = n; $("#count-new").classList.toggle("hot", n > 0);
+  $("#count-ack").textContent = open.length - n;
+  $("#count-clear").textContent = done.length;
+}
+
+/* ---------- popup ---------- */
+function toast(a) {
+  const t = h("div", "toast");
+  const ms = 10000;
+  t.innerHTML = `<img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="">
+    <div>
+      <div class="k"><span class="pulse"></span>Alarm · ${esc(a.cam_id.replace("cam", "Cam "))}${a.mode === "ir" ? " · thermal" : ""}</div>
+      <div class="h">Person detected</div>
+      <div class="d">${esc(a.cam_name)} — ${esc(a.zones.join(", "))}</div>
+      <div class="m">${fmtTime(a.raised_at)} · confidence ${a.score.toFixed(2)} · alarm in ${a.latency_s.toFixed(2)} s</div>
+      <div class="acts">
+        <button class="btn" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>
+        <button class="btn ghost" data-open="${a.alarm_id}">View camera</button>
+      </div>
+    </div>
+    <div class="timer" style="animation-duration:${ms}ms"></div>`;
+  $("#toasts").prepend(t);
+  while ($("#toasts").children.length > 3) $("#toasts").lastChild.remove();
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 350); }, ms);
+  chime();
+}
+
+/* ---------- modal ---------- */
+function openModal({ cam, alarm }) {
+  modalAlarm = alarm || null;
+  modalCam = cam || S.alarms.find((a) => a.alarm_id === alarm)?.cam_id;
+  const c = S.cameras.find((x) => x.cam === modalCam); if (!c) return;
+  const body = $("#modal-body");
+  body.innerHTML = "";
+  const t = makeTile(c, true); t.id = "modal-tile"; body.appendChild(t);
+  body.appendChild(h("div", "side")).id = "modal-side";
+  $("#modal").hidden = false;
+  renderModal();
+}
+function closeModal() { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; modalAlarm = modalCam = null; }
+$("#modal-close").onclick = closeModal;
+$("#modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+function renderModal() {
+  if ($("#modal").hidden) return;
+  const c = S.cameras.find((x) => x.cam === modalCam); const t = $("#modal-tile");
+  if (c && t) tileState(t, c);
+  const a = S.alarms.find((x) => x.alarm_id === modalAlarm) || S.alarms.find((x) => x.cam_id === modalCam && x.state !== "CLEARED");
+  const side = $("#modal-side");
+  const rows = (pairs) => pairs.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
+  if (!a) {
+    side.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam], ["Mode", c.mode === "ir" ? "Thermal (IR)" : "Day (EO)"],
+      ["Frame rate", `${c.fps} fps`], ["Detector", `${c.det_ms} ms`], ["People tracked", c.tracks],
+      ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ")]])}<p class="hedge">No open alarm on this camera.</p>`;
+    return;
+  }
+  side.innerHTML = `<h3>Person detected</h3>
+    ${rows([["Alarm", a.alarm_id], ["State", a.state], ["Camera", `${a.cam_id} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
+      ["Raised", fmtTime(a.raised_at)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["People", a.people],
+      ["In zone now", a.inside], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}
+    <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
+    <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Appearance description is added by the description step (not yet enabled)."} The system describes; it never identifies.</p>
+    <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
+    <div class="acts">
+      ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
+      ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
+    </div>`;
+}
+
+/* ---------- actions ---------- */
+document.addEventListener("click", async (e) => {
+  const tst = e.target.closest(".toast");
+  if (tst && e.target.closest("button")) { tst.classList.add("out"); setTimeout(() => tst.remove(), 350); }
+  const b = e.target.closest("[data-act]");
+  if (b) {
+    e.stopPropagation();
+    b.disabled = true;
+    await fetch(`/api/alarms/${b.dataset.id}/${b.dataset.act}`, { method: "POST" }).catch(() => {});
+    return;
+  }
+  const o = e.target.closest("[data-open]");
+  if (o) { e.stopPropagation(); openModal({ alarm: o.dataset.open }); return; }
+  const cardEl = e.target.closest(".card");
+  if (cardEl) openModal({ alarm: cardEl.dataset.id });
+}, true);
+
+/* ---------- state ---------- */
+function apply(next) {
+  const hadCams = S.cameras.length;
+  S = next;
+  if (S.cameras.length && (!hadCams || S.cameras.length !== tiles.size)) buildWall();
+  for (const a of S.alarms) {
+    if (!known.has(a.alarm_id)) { known.add(a.alarm_id); if (!firstState && a.state === "NEW") toast(a); }
+  }
+  firstState = false;
+  renderWall(); renderQueue(); renderModal();
+}
+
+async function start() {
+  try { VISION = (await (await fetch("/api/config")).json()).vision_url.replace(/\/$/, ""); } catch {}
+  try { apply(await (await fetch("/api/state")).json()); } catch {}
+  const es = new EventSource("/api/stream");
+  es.onmessage = (m) => apply(JSON.parse(m.data));
+  es.onerror = () => setChip("#chip-bus", false);
+}
+start();

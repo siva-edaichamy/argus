@@ -19,7 +19,7 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 
 | Dataset | Use | Licence | Attribution |
 |---|---|---|---|
-| MEVA, `s3://mevadata-public-01` | simulated cameras + ground truth | CC-BY-4.0 ([licence](http://mevadata.org/resources/MEVA-data-license.txt)) | "MEVA dataset by Kitware Inc. and IARPA", shown on the console's About panel |
+| MEVA, `s3://mevadata-public-01` | simulated cameras + ground truth | CC-BY-4.0 ([licence](http://mevadata.org/resources/MEVA-data-license.txt)) | "MEVA dataset by Kitware Inc. and IARPA", shown in the console's alarm panel footer |
 
 ## Runtime components
 
@@ -30,4 +30,6 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 | MediaMTX | Tanzu Platform (tw-cams) | MIT | looped RTSP |
 | RabbitMQ, SCDF, Spring Boot / Cloud Stream | Tanzu Platform | MPL-2.0 / Apache-2.0 | Tanzu service tiles |
 | PyAV / opencv-python wheels | tw-vision | BSD / Apache-2.0, **bundled FFmpeg is LGPL** | decode only. LGPL dynamic linking: flag for legal review |
+| FastAPI, Uvicorn, pika, python-dotenv | tw-console, tw-vision | MIT / BSD-3 / BSD-3 / BSD-3 | |
+| Barlow, IBM Plex Mono fonts | tw-console (`ui/vendor/fonts`, checksummed) | SIL OFL 1.1 | vendored woff2; OFL texts alongside. OFL is a font licence, not Apache/MIT/BSD: flag for review |
 | PyAV `libx264` | dev-time transcode in `eval/fetch_meva.py` | GPL | **not shipped**: only the transcoded footage is used at runtime |

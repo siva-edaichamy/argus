@@ -1,28 +1,50 @@
 # Simulated perimeter cameras (MEVA, CC-BY-4.0). `file` is used in dev mode, `rtsp` on CF (tw-cams).
-# Zones are polygons in normalised [0,1] image coordinates; drawn properly with the zone editor in M2.
+# Zones are polygons in normalised [0,1] image coordinates (x right, y down); a person alarms when
+# their feet are inside for TW_DWELL_S. Placed from observed foot traffic (2026-10-22) so each zone
+# is quiet most of the loop and crossed now and then.
 cameras:
   - id: cam1
     name: Campus lawn edge
     mode: eo
     file: loops/cam1.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam1
+    zones:
+      - id: z1
+        name: West lawn
+        polygon: [[0.0, 0.50], [0.24, 0.47], [0.34, 0.62], [0.12, 0.70], [0.0, 0.78]]
   - id: cam2
     name: North walkways
     mode: eo
     file: loops/cam2.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam2
+    zones:
+      - id: z1
+        name: West walkway
+        polygon: [[0.0, 0.46], [0.18, 0.33], [0.33, 0.33], [0.33, 0.40], [0.14, 0.60], [0.0, 0.64]]
   - id: cam3
     name: Building rear - loading
     mode: eo
     file: loops/cam3.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam3
+    zones:
+      - id: z1
+        name: Loading dock
+        polygon: [[0.22, 0.58], [0.88, 0.58], [0.88, 0.86], [0.22, 0.86]]
   - id: cam4
     name: East side path
     mode: eo
     file: loops/cam4.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam4
+    zones:
+      - id: z1
+        name: Stairs and side path
+        polygon: [[0.18, 0.56], [1.0, 0.56], [1.0, 1.0], [0.18, 1.0]]
   - id: cam5
     name: Bus lot (thermal)
     mode: ir
     file: loops/cam5.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam5
+    zones:
+      - id: z1
+        name: Open yard
+        polygon: [[0.02, 0.60], [0.98, 0.60], [0.98, 1.0], [0.02, 1.0]]

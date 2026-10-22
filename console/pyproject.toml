@@ -1,0 +1,18 @@
+[project]
+name = "tw-console"
+version = "0.1.0"
+description = "terriwatch operator console: camera wall, alarm queue, acknowledge / clear"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pika>=1.3",
+    "python-dotenv>=1.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tw_console"]

@@ -89,11 +89,7 @@ class CameraWorker(threading.Thread):
 
     def _draw(self, rgb: np.ndarray, tracks: list[Track]) -> Image.Image:
         img = Image.fromarray(rgb)
-        d = ImageDraw.Draw(img)
-        w, h = img.size
-        for z in self.cam.zones:
-            if z.zone_id != "z-all":
-                d.polygon([(x * w, y * h) for x, y in z.polygon], outline=(255, 190, 60))
+        d = ImageDraw.Draw(img)  # zones are drawn by the console as a live overlay, not burned in
         for t in tracks:
             alarmed = any(s.get("alarmed") for s in t.state.values())
             col = (235, 80, 70) if alarmed else (90, 200, 140)
