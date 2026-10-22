@@ -8,6 +8,7 @@ model graph (inference/tools/add_preprocess.py). The gRPC client is safe to shar
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 
 import numpy as np
@@ -36,15 +37,41 @@ def grpc_target(url: str) -> str:
     return f"{host}:{8001 if port in ('', '8000') else port}"
 
 
+class DetectorStalled(TimeoutError):
+    """The call outlived its deadline; the channel has been rebuilt."""
+
+
 class Detector:
     def __init__(self, url: str, model: str = "rfdetr", threshold: float = 0.35, timeout_s: float = 10):
         import tritonclient.grpc as tg
 
-        self._tg = tg
-        self._client = tg.InferenceServerClient(grpc_target(url))
+        self._tg, self._target = tg, grpc_target(url)
         # The first call after a cold start can take minutes while TensorRT builds its engine:
         # warm up with a long timeout, then steady-state calls are ~tens of ms.
         self.model, self.threshold, self.timeout_s = model, threshold, timeout_s
+        self._lock = threading.Lock()
+        self._gen = 0
+        self._client = self._connect()
+
+    def _connect(self):
+        # Keepalive pings notice a dead connection (laptop sleep, WSL port relay reset) instead of
+        # waiting on it forever. Seen 2026-10-22: blocking infer() ignored client_timeout and all
+        # five camera threads hung for hours on one wedged channel.
+        ka = self._tg.KeepAliveOptions(keepalive_time_ms=10_000, keepalive_timeout_ms=5_000,
+                                       keepalive_permit_without_calls=True, http2_max_pings_without_data=0)
+        return self._tg.InferenceServerClient(self._target, keepalive_options=ka)
+
+    def _reset(self, gen: int) -> None:
+        """Rebuild the channel once per failure, however many threads saw it fail."""
+        with self._lock:
+            if gen != self._gen:
+                return
+            old, self._client, self._gen = self._client, self._connect(), self._gen + 1
+        log.warning("Triton %s: channel rebuilt (generation %d)", self._target, self._gen)
+        try:
+            old.close()
+        except Exception:
+            pass
 
     def ready(self) -> bool:
         try:
@@ -52,13 +79,33 @@ class Detector:
         except Exception:
             return False
 
+    def _infer(self, inputs, outputs):
+        """async_infer + our own wait, so the deadline holds even if gRPC's does not."""
+        gen, client = self._gen, self._client
+        done, box = threading.Event(), {}
+
+        def cb(result, error):
+            box["result"], box["error"] = result, error
+            done.set()
+
+        ctx = client.async_infer(self.model, inputs, cb, outputs=outputs, client_timeout=self.timeout_s)
+        if not done.wait(self.timeout_s + 2):
+            ctx.cancel()
+            self._reset(gen)
+            raise DetectorStalled(f"Triton call exceeded {self.timeout_s:.0f}s")
+        if box["error"] is not None:
+            if getattr(box["error"], "status", lambda: "")() in ("StatusCode.UNAVAILABLE", "StatusCode.DEADLINE_EXCEEDED"):
+                self._reset(gen)
+            raise box["error"]
+        return box["result"]
+
     def __call__(self, rgb: np.ndarray) -> list[Detection]:
         h, w = rgb.shape[:2]
         x = np.ascontiguousarray(rgb[None], dtype=np.uint8)
         inp = self._tg.InferInput("frame", list(x.shape), "UINT8")
         inp.set_data_from_numpy(x)
         out = [self._tg.InferRequestedOutput(n) for n in ("dets", "labels")]
-        res = self._client.infer(self.model, [inp], outputs=out, client_timeout=self.timeout_s)
+        res = self._infer([inp], out)
         dets, logits = res.as_numpy("dets")[0], res.as_numpy("labels")[0]
         scores = 1.0 / (1.0 + np.exp(-logits[:, PERSON]))
         keep = scores >= self.threshold

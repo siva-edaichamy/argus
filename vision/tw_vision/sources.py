@@ -42,6 +42,10 @@ def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
             if t < next_due:
                 continue
             next_due = max(next_due + period, t - period)  # fixed cadence; don't burst after a stall
-            if paced and (lag := t - (time.monotonic() - t0)) > 0:
-                time.sleep(lag)
+            if paced:
+                lag = t - (time.monotonic() - t0)
+                if lag > 0:
+                    time.sleep(lag)
+                elif lag < -1.0:  # stalled downstream: resume in real time, don't fast-forward the backlog
+                    t0 = time.monotonic() - t
             yield datetime.now(UTC), frame.to_ndarray(format="rgb24")

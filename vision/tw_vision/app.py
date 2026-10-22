@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
@@ -48,8 +49,12 @@ def _worker(cam: str) -> CameraWorker:
 
 
 @app.get("/health")
-def health() -> dict:
-    return {"ok": all(w.is_alive() for w in workers.values()), "cameras": len(workers)}
+def health() -> Response:
+    """503 when a camera thread died or stopped producing frames (a live thread can still be stuck)."""
+    states = {w.cam.id: w.status()["state"] if w.is_alive() else "dead" for w in workers.values()}
+    ok = bool(states) and all(s == "live" for s in states.values())
+    return Response(json.dumps({"ok": ok, "cameras": states}), status_code=200 if ok else 503,
+                    media_type="application/json")
 
 
 @app.get("/cams")
