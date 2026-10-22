@@ -1,32 +1,59 @@
-"""One thread per camera: read frames, (later) detect + track + zones, keep the latest JPEG, report health."""
+"""One thread per camera: read → detect (Triton) → track → zone gate → publish; keep the annotated JPEG."""
 
 from __future__ import annotations
 
+import base64
 import io
 import logging
 import threading
 import time
+import uuid
 from datetime import UTC, datetime
 
-from PIL import Image
+import numpy as np
+from PIL import Image, ImageDraw
 
 from .bus import Publisher
 from .config import Camera
+from .detect import Detector
 from .sources import frames
+from .track import Track, Tracker
+from .zones import ended, gate
 
 log = logging.getLogger(__name__)
 HEALTH_EVERY_S = 5.0
+CROP_PAD = 0.35      # context around the person for the VLM
+CROP_MIN_PX = 160    # upscale small crops so the VLM sees something (it can't verify a 41 px person)
+
+
+def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
+    h, w = rgb.shape[:2]
+    x0, y0, x1, y1 = box
+    px, py = (x1 - x0) * CROP_PAD, (y1 - y0) * CROP_PAD
+    c = Image.fromarray(rgb[int(max(0, y0 - py)):int(min(h, y1 + py)), int(max(0, x0 - px)):int(min(w, x1 + px))])
+    if c.height < CROP_MIN_PX:
+        c = c.resize((max(1, int(c.width * CROP_MIN_PX / c.height)), CROP_MIN_PX), Image.LANCZOS)
+    buf = io.BytesIO()
+    c.save(buf, "JPEG", quality=90)
+    return buf.getvalue()
 
 
 class CameraWorker(threading.Thread):
-    def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int):
+    def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int,
+                 detector: Detector | None, dwell_s: float):
         super().__init__(name=cam.id, daemon=True)
         self.cam, self.fps, self.bus, self.q = cam, fps, bus, jpeg_quality
+        self.detector, self.dwell_s = detector, dwell_s
+        self.tracker = Tracker(cam.id)
         self.jpeg: bytes | None = None
         self.frame_seq = 0
         self.last_frame_at: datetime | None = None
         self.size: tuple[int, int] | None = None
         self.new_frame = threading.Condition()
+        self.live_tracks: list[dict] = []
+        self.det_ms: float = 0.0
+        self.det_errors = 0
+        self.best_crops: dict[str, bytes] = {}
         self._fps_window: list[float] = []
 
     @property
@@ -39,20 +66,73 @@ class CameraWorker(threading.Thread):
         return {
             "cam": self.cam.id, "name": self.cam.name, "mode": self.cam.mode,
             "state": "live" if age is not None and age < 3 else "stale" if age is not None else "connecting",
-            "fps": round(self.measured_fps, 1), "frame_seq": self.frame_seq,
-            "size": self.size, "last_frame_at": self.last_frame_at,
+            "fps": round(self.measured_fps, 1), "frame_seq": self.frame_seq, "size": self.size,
+            "last_frame_at": self.last_frame_at, "detector": self.detector is not None,
+            "det_ms": round(self.det_ms, 1), "det_errors": self.det_errors, "tracks": len(self.live_tracks),
+            "zones": [{"id": z.zone_id, "name": z.name, "polygon": z.polygon} for z in self.cam.zones],
         }
+
+    def _event(self, kind: str, t: Track, zone, captured_at: datetime, rgb: np.ndarray | None) -> dict:
+        w, h = self.size
+        ev = {
+            "event_id": str(uuid.uuid4()), "event_type": kind, "cam_id": self.cam.id, "cam_name": self.cam.name,
+            "mode": self.cam.mode, "track_id": t.track_id, "zone_id": zone.zone_id, "zone_name": zone.name,
+            "observed_at": captured_at, "published_at": datetime.now(UTC), "frame_seq": self.frame_seq,
+            "box": [round(float(t.box[0]) / w, 4), round(float(t.box[1]) / h, 4),
+                    round(float(t.box[2]) / w, 4), round(float(t.box[3]) / h, 4)],
+            "box_h_px": round(t.height, 1), "score": round(t.score, 3),
+            "dwell_s": round(t.last_seen - t.first_seen, 2),
+        }
+        if kind == "enter" and rgb is not None:
+            ev["crop_jpeg_b64"] = base64.b64encode(self.best_crops.get(t.track_id) or crop_jpeg(rgb, t.box)).decode()
+        return ev
+
+    def _draw(self, rgb: np.ndarray, tracks: list[Track]) -> Image.Image:
+        img = Image.fromarray(rgb)
+        d = ImageDraw.Draw(img)
+        w, h = img.size
+        for z in self.cam.zones:
+            if z.zone_id != "z-all":
+                d.polygon([(x * w, y * h) for x, y in z.polygon], outline=(255, 190, 60))
+        for t in tracks:
+            alarmed = any(s.get("alarmed") for s in t.state.values())
+            col = (235, 80, 70) if alarmed else (90, 200, 140)
+            d.rectangle(list(map(float, t.box)), outline=col, width=2)
+            d.text((float(t.box[0]), float(t.box[1]) - 11), t.track_id.split("-")[-1], fill=col)
+        return img
 
     def run(self) -> None:
         next_health = 0.0
         for captured_at, rgb in frames(self.cam.url, self.fps):
-            buf = io.BytesIO()
-            Image.fromarray(rgb).save(buf, "JPEG", quality=self.q)
-            with self.new_frame:
-                self.jpeg, self.last_frame_at = buf.getvalue(), captured_at
-                self.size, self.frame_seq = (rgb.shape[1], rgb.shape[0]), self.frame_seq + 1
-                self.new_frame.notify_all()
             now = time.monotonic()
+            self.size = (rgb.shape[1], rgb.shape[0])
+            live: list[Track] = []
+            if self.detector is not None:
+                try:
+                    t0 = time.perf_counter()
+                    dets = self.detector(rgb)
+                    self.det_ms = 0.8 * self.det_ms + 0.2 * (time.perf_counter() - t0) * 1000
+                    live, gone = self.tracker.update(dets, now)
+                    for t in live:
+                        if t.height >= t.best_h - 0.5:  # this frame is the tallest view so far
+                            self.best_crops[t.track_id] = crop_jpeg(rgb, t.box)
+                        for kind, zone in gate(t, self.cam.zones, self.size, now, self.dwell_s):
+                            self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, rgb))
+                    for t in gone:
+                        for kind, zone in ended(t, self.cam.zones):
+                            self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
+                        self.best_crops.pop(t.track_id, None)
+                except Exception as e:  # Triton down: keep the wall live, report it in health
+                    self.det_errors += 1
+                    if self.det_errors % 50 == 1:
+                        log.warning("%s detector: %s", self.cam.id, e)
+            self.live_tracks = [{"track_id": t.track_id, "box": [float(v) for v in t.box], "score": t.score,
+                                 "alarmed": any(s.get("alarmed") for s in t.state.values())} for t in live]
+            buf = io.BytesIO()
+            self._draw(rgb, live).save(buf, "JPEG", quality=self.q)
+            with self.new_frame:
+                self.jpeg, self.last_frame_at, self.frame_seq = buf.getvalue(), captured_at, self.frame_seq + 1
+                self.new_frame.notify_all()
             self._fps_window = [t for t in self._fps_window if now - t < 5] + [now]
             if now >= next_health:
                 self.bus.publish(f"health.{self.cam.id}", self.status())

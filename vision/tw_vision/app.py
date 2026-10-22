@@ -15,6 +15,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from . import config
 from .bus import Publisher
+from .detect import Detector
 from .worker import CameraWorker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -25,8 +26,12 @@ workers: dict[str, CameraWorker] = {}
 async def lifespan(_: FastAPI):
     s = config.load()
     bus = Publisher(s.rabbit_uri)
+    detector = None
+    if s.triton_url:
+        detector = Detector(s.triton_url, threshold=s.det_threshold)
+        logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, detector.ready())
     for cam in s.cameras:
-        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality)
+        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.dwell_s)
         workers[cam.id] = w
         w.start()
     yield
@@ -50,6 +55,11 @@ def health() -> dict:
 @app.get("/cams")
 def cams() -> list[dict]:
     return [w.status() for w in workers.values()]
+
+
+@app.get("/cams/{cam}/tracks")
+def tracks(cam: str) -> list[dict]:
+    return _worker(cam).live_tracks
 
 
 @app.get("/cams/{cam}/snapshot.jpg")
