@@ -25,7 +25,8 @@ It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../
 - **No identification.** No face recognition, face crops stored as such, watchlists or identity store. Cross-camera linking uses appearance embeddings and topology only, and embeddings expire with the incident.
 - **No network at runtime.** No CDN, no Google Fonts, no telemetry, no model download on first run. Vendor everything and checksum the weights.
 - **Licences:** Apache-2.0, MIT or BSD only. **No AGPL**, so no `ultralytics` (fusion_int's optional `cv_service.py` uses YOLO; don't copy it). Gemma and Llama licences are flagged for legal review, not hidden.
-- **Provenance:** **US-origin open-weight models only.** That means no Qwen, InternVL, YOLOX/Megvii or Mistral, even when the shared Ollama host has them (it has `qwen2.5`, `bdap2.5`, `red-team` (qwen25vl) and `mistral-small3.2`; never select them).
+- **Provenance:** US-origin models first. UK or European models are an acceptable second choice (e.g. OSNet, Mistral). **PRC-origin models are never used**: no Qwen, InternVL or YOLOX/Megvii, even though the shared Ollama host has `qwen2.5`, `bdap2.5` and `red-team` (qwen25vl).
+- **Platform preference:** when there's a choice, prefer RabbitMQ, SCDF, Tanzu Platform, Tanzu Data Lake, Greenplum and GemFire. Video never goes over RabbitMQ; only events do.
 - **Data:** build and test on **MEVA** (CC-BY-4.0; attribute Kitware and IARPA). Don't commit footage. A fetch script pulls it into gitignored `footage/`.
 - **Nothing invented** (Lynx Eye's rule). No fabricated FA/h, recall, latency, customer or accreditation claim. Unmeasured figures are written `MEASURE`.
 - **Hedged outputs.** The VLM says what it can't see. In IR, colour is `unknown`, never guessed. Don't remove a hedge to make a card read better.
@@ -36,17 +37,16 @@ It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../
 
 | Layer | Choice |
 |---|---|
-| Language | Python 3.11, `uv` venvs |
-| API / backend | FastAPI (pattern from fusion_int) |
-| Ingest | FFmpeg / GStreamer with NVDEC. Sources: RTSP (customer DVR/NVR), looped files, V4L2 later |
-| Detection | RF-DETR → TensorRT FP16 (fallback: TAO PeopleNet) |
-| Tracking | OC-SORT / BoT-SORT, our own implementation |
-| Re-ID | OSNet (torchreid) + camera topology gating |
-| VLM | Gemma 3 12B via **Ollama** (fallback: Phi-4-multimodal) |
-| Store | PostgreSQL: events, alarms, append-only audit |
-| Video to browser | MediaMTX (WebRTC / LL-HLS) |
-| UI | Vanilla HTML/CSS/JS with no build step, in Lynx Eye's visual language |
-| Packaging | Docker Compose + NVIDIA Container Toolkit; offline bundle via `docker save` |
+| Edge (A100 host, outside CF) | Python 3.11 (`uv`): `tw-vision` for ingest, detection, tracking, zones and embeddings; MediaMTX; Docker + NVIDIA Container Toolkit |
+| Detection / tracking / re-ID | RF-DETR → TensorRT FP16; OC-SORT / BoT-SORT (our own implementation); OSNet |
+| Event bus | **Tanzu RabbitMQ** (`p.rabbitmq`): `tw.zone-events` stream, `tw.alarms` |
+| Pipeline | **SCDF** stream `terriwatch`: `tw-alarm`, `tw-describe`, `tw-correlate` in **Java 21 / Spring Boot 3 / Spring Cloud Stream**, plus prebuilt `jdbc-sink` |
+| VLM | Gemma 4 26B via the **Tanzu GenAI `ai-models` proxy** (fallback: direct Ollama `gemma3:12b` at `env:OLLAMA_BASE_URL`) |
+| Hot state | **Tanzu GemFire**: alarms, tracks, snapshots, camera health, re-ID vector gallery (time-limited) |
+| Record / analytics | **Greenplum** `tw_bronze` / `tw_silver` / `tw_gold`; evaluation runs in the database |
+| Archive | **Tanzu Data Lake** (HDFS), reached only through Greenplum PXF |
+| Console | `tw-console`: FastAPI + vanilla JS on Tanzu Platform (Python buildpack), in Lynx Eye's visual language |
+| Foundation | `api.sys.tpcf.vmwaretag.net`, org `demos`, space `terriwatch` |
 
 ## UI Direction
 
@@ -56,15 +56,18 @@ Match `../lynx_eye/prototype/lane7.html`: dark navy gradient ground (`--bg #141D
 
 ```
 terriwatch/
-  CLAUDE.md  PLAN.md  HANDOFF.md  README.md  .env.example  config.yaml
-  ingest/        source abstraction (rtsp | file | v4l2), decode, preprocess
-  vision/        detect, track, zones, describe, reid
-  api/           FastAPI app, alarm state machine, SSE/WebSocket to UI
-  ui/            static HTML/CSS/JS, vendor/ (fonts, libs)
-  db/schema/     PostgreSQL DDL
-  models/        weight manifests + checksums (weights themselves gitignored)
-  eval/          FA/h, recall-vs-distance, latency harness
-  deploy/        docker-compose.yml, offline bundle scripts
+  CLAUDE.md  PLAN.md  HANDOFF.md  README.md  .env.example
+  edge/          Python, runs on the A100 host
+    vision/      ingest (rtsp|file|v4l2), detect, track, zones, embed, publish to RabbitMQ
+    mediamtx/    looped-RTSP config for the simulated cameras
+    models/      weight manifests + checksums (weights gitignored)
+  stream/        Java 21 / Spring Cloud Stream, Maven multi-module
+    tw-alarm/  tw-describe/  tw-correlate/  tw-common/
+    terriwatch.stream   SCDF stream definition
+  console/       FastAPI + static UI (ui/vendor holds fonts and libs), CF manifest
+  db/schema/     Greenplum DDL: tw_bronze, tw_silver, tw_gold, PXF external tables
+  eval/          footage fetch (MEVA), FA/h, recall-vs-distance, latency
+  deploy/        CF manifests, service-creation script, edge docker-compose, offline bundle
   docs/          SBOM, model provenance table, demo script
 ```
 
@@ -72,7 +75,10 @@ terriwatch/
 
 - Config comes only from `config.yaml` and `.env`. Use type hints and `logging` (not `print`).
 - Every source (RTSP, file or V4L2) implements one `FrameSource` interface. Looped files must always work.
-- All timestamps are timezone-aware UTC.
+- All timestamps are timezone-aware UTC (`TIMESTAMPTZ`). Time-window SQL uses a reference-timestamp helper, never `NOW()`, because MEVA is 2018 footage.
+- Greenplum: AO + zstd fact tables; `DISTRIBUTED BY` a natural key that's in every PK; no `STRING_AGG … LIMIT`; poll, don't use LISTEN/NOTIFY. Never `DROP` an object terriwatch didn't create.
+- CF: bind services, don't hardcode them. Greenplum and the GenAI fallback are user-provided services. Creating spaces or services on the shared foundation needs the user's OK first.
+- Alarm before description. Nothing on the alarm path waits for the VLM.
 - Don't commit model weights, footage, clips, snapshots or `.env`.
 - Every third-party dependency gets an SBOM entry with its licence before it is added.
 
