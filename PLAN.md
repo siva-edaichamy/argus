@@ -79,6 +79,13 @@ GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu P
 
 **VLM rule:** call the VLM **once per new track**, never per frame. It returns structured JSON, e.g. `{"top":"dark jacket","bottom":"light pants","carrying":"backpack","direction":"east","confidence":"medium","limits":["IR: colour unknown"]}`.
 
+**First detector measurements (2026-10-22, RF-DETR Medium on Triton 26.09, RTX 5070 Ti, ONNX Runtime + TensorRT EP):**
+- **8.2 ms of GPU time per frame.** A serial round trip from Windows to WSL over gRPC takes 36 ms.
+- **201 frames/s with 5 cameras in parallel.** We need 50, so there's four times the headroom.
+- Frames go to Triton as raw uint8 at D1 (1 MB), with resize and normalisation folded into the ONNX graph. Sending floats would be 4 MB, about 200 MB/s for 5 cameras.
+- **Spot check on the outdoor cameras:** people found at 16–39 px tall on the walkways camera (cam2), and the person in the thermal frame (cam5). The precision/recall run against MEVA ground truth is still `MEASURE`.
+- Triton 26.09 expects **driver 615.71 or newer**. The workstation has 610.88; it runs, with a compatibility warning. The lab A100 needs a current driver.
+
 ## 5. Architecture
 
 ```

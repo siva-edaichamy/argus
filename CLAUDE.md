@@ -73,6 +73,8 @@ terriwatch/
 
 ## Coding Standards
 
+- Python venvs live **outside OneDrive** (OneDrive locks files mid-install): `export UV_PROJECT_ENVIRONMENT="$LOCALAPPDATA/terriwatch/venvs/<project>"` before `uv sync`. Same for footage and weights (`%LOCALAPPDATA%\terriwatch\`).
+- Dev Triton runs in WSL Ubuntu (`deploy/local/run_triton.sh`). WSL stops its VM when no session is open, so keep one open (`wsl -d Ubuntu -- sleep infinity`). Call Triton over **gRPC** (the HTTP client isn't thread-safe and is about 15 ms slower per call).
 - Config comes only from `config.yaml` and `.env`. Use type hints and `logging` (not `print`).
 - Every source (RTSP, file or V4L2) implements one `FrameSource` interface. Looped files must always work.
 - All timestamps are timezone-aware UTC (`TIMESTAMPTZ`). Time-window SQL uses a reference-timestamp helper, never `NOW()`, because MEVA is 2018 footage.
