@@ -1,9 +1,13 @@
-# CLAUDE.md — terriwatch
+# terriwatch — agent operating contract
 ## Perimeter Person Detection | Air-gapped Open-Weight Vision Demo (Federal)
 
-Guidance for Claude Code in this repo. `PLAN.md` is the design record and `HANDOFF.md` is the original v1 planning handoff. This file is the operating contract.
+Guidance for coding agents (Claude Code, Codex) in this repo. `PLAN.md` is the design record and `HANDOFF.md` is the original v1 planning handoff. This file is the operating contract.
 
-**Status:** planning. **Don't write application code until the user explicitly approves `PLAN.md`.**
+`CLAUDE.md` and `AGENTS.md` are **byte-identical**: Claude Code auto-loads the first, Codex reads the second. A pre-commit hook (`scripts/check_agent_doc_sync.sh`, installed by `sh scripts/install_hooks.sh` once per clone) refuses a commit where they differ. Edit one, then `cp CLAUDE.md AGENTS.md`.
+
+**Division of labour:** Claude Code writes the code; Codex reviews and tests it. Review findings go back to the author as issues or notes, not as silent rewrites.
+
+**Status:** `PLAN.md` approved 2026-10-21; building (M2: vision pipeline done, SCDF stream and console next).
 
 ## Project Purpose
 
@@ -57,7 +61,7 @@ Match `../lynx_eye/prototype/lane7.html`: dark navy gradient ground (`--bg #141D
 
 ```
 terriwatch/
-  CLAUDE.md  PLAN.md  HANDOFF.md  README.md  .env.example
+  CLAUDE.md  AGENTS.md  PLAN.md  HANDOFF.md  README.md  .env.example
   vision/        tw-vision (CF app): ingest (rtsp|file), Triton client, track, zones, publish
   cams/          tw-cams (CF app): MediaMTX + looped-RTSP config
   inference/     A100 appliance: Triton model repository manifests + checksums (weights gitignored)
