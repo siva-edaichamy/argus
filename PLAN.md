@@ -16,12 +16,14 @@ It runs on open-weight models on a single **NVIDIA A100** host, with **no networ
 | Use case | Perimeter: *any* person in a protected zone is an alarm |
 | Identity | None. No face recognition, watchlist or identity store |
 | Cross-camera | Same person, tracked by appearance embedding plus camera topology and transit time. Not by identity |
-| Cameras | Analog, digitized by the **customer's existing DVR/NVR re-streaming RTSP**. The DVR make and model is `MEASURE` (unknown) |
+| Cameras | Analog, digitized by the **customer's existing DVR/NVR re-streaming RTSP** for the eventual deployment. The DVR make and model is `MEASURE` (unknown), and there is no access for now |
 | Site | Unknown. Assume cameras **switch to IR at night** and targets are **30–100 m** away. Every site figure is a `MEASURE` placeholder until we have footage |
 | VMS | **None. Our UI is the whole demo.** A generic outbound webhook stays as an off-by-default stub |
 | Connectivity | Air-gap capable: zero runtime network calls, all weights local and checksummed |
 | Licensing | Permissive only (Apache-2.0 / MIT / BSD). **No AGPL**, so no Ultralytics YOLO |
-| Model provenance | No PRC-origin models (Qwen, InternVL, YOLOX/Megvii). Prefer US or allied origin |
+| Model provenance | **US-origin open-weight models only** (user, 2026-10-22). This excludes PRC-origin models (Qwen, InternVL, YOLOX/Megvii) and also non-US models such as Mistral |
+| Build/test data | **No customer DVR access for now.** Build and test on public footage (§8a) served as looped files and as simulated RTSP via MediaMTX |
+| Ollama (dev) | The shared host from fusion_int and Lynx Eye: `http://10.253.75.12:11434` (set via `env:OLLAMA_BASE_URL`, never hardcoded). The dev workstation has an RTX 5070 Ti (16 GB); the target is the A100 |
 | Runtime pattern | Taken from **fusion_int**: FastAPI, Ollama for the local VLM, `config.yaml` with `env:VAR` site values, `.env` gitignored, an offline install bundle |
 | UI | **Lynx Eye's visual language** (`lynx_eye/prototype/lane7.html`): dark navy ground, glass cards, Barlow plus IBM Plex Mono, ok/warn/crit tokens, light and dark themes. Simple, intuitive, good-looking. Vanilla HTML/CSS/JS with no build step, and fonts vendored locally (no Google Fonts at runtime) |
 | Demo date | **Under 3 weeks** (target: before 2026-11-12, exact date TBD). M0–M3 are core, M4 is a stretch goal, M5 is cut down to what the demo needs |
@@ -38,13 +40,18 @@ It runs on open-weight models on a single **NVIDIA A100** host, with **no networ
 
 | Function | Primary | Origin / licence | Fallback |
 |---|---|---|---|
-| Person detection | **RF-DETR** | Roboflow (US), Apache-2.0* | NVIDIA TAO PeopleNet (NVIDIA model licence, robust in IR) |
+| Person detection | **RF-DETR** | Roboflow (US), Apache-2.0* | NVIDIA TAO PeopleNet (NVIDIA, US; robust in IR), Microsoft Florence-2 (MIT) |
 | Single-camera tracking | **OC-SORT / BoT-SORT**, our own implementation of the published method | MIT/BSD | — |
-| Cross-camera re-ID | **OSNet** (torchreid), gated by camera topology and transit time | QMUL (UK), MIT | — |
-| Verification and description | **Gemma 3 12B via Ollama** | Google, Gemma Terms of Use* | Phi-4-multimodal (Microsoft, MIT), Llama 3.2 Vision 11B* |
+| Cross-camera re-ID | Appearance embedding gated by camera topology and transit time. **OSNet is UK-origin**, so it needs a US-origin swap: an NVIDIA TAO ReIdentificationNet or our own model trained on MEVA (`MEASURE`). Fine to defer, since M4 is a stretch goal | — | — |
+| Verification and description | **Gemma 3 12B via Ollama** (already on the dev host) | Google, Gemma Terms of Use* | Gemma 4 26B/31B and Llama 3.2 Vision 11B (both on the host), NVIDIA Nemotron 3 (on the host; returned empty output with `format: json` in a first test, needs a look), Phi-4-multimodal (Microsoft, MIT) |
 | Colour without ML | k-means in LAB on the upper and lower crop, mapped to named buckets | our own code | — |
 
 \* Gemma and Llama use custom non-OSI licences, so flag them for customer legal review. M0 produces an SBOM and a model provenance table.
+
+**First VLM test (2026-10-22, Gemma 3 12B on the dev host, MEVA frames):**
+- It correctly said there was no person in empty daylight, empty indoor and empty IR frames, and flagged the IR frame as `is_infrared: true`. Warm calls took 1.3–4.5 s; the first (cold) call took about 18 s.
+- On a **41 px person** crop it could not confirm a person ("image quality too low"). On the full 1920×1072 frame it **hallucinated 6 people** and returned pixel numbers where colours should be.
+- **Consequence:** the detector and tracker decide whether to alarm. The VLM only describes, on an **upscaled crop with context**, and **must not veto small targets**. Its false-alarm-filter role applies only above a minimum box height (`MEASURE`, probably 80–100 px). Warm the model at startup.
 
 **VLM rule:** call the VLM **once per new track**, on the best crop, never per frame. It has two jobs:
 1. False-alarm filter: is this a person?
@@ -96,10 +103,24 @@ It runs on open-weight models on a single **NVIDIA A100** host, with **no networ
 - **Handoff accuracy** on scripted multi-camera walk-throughs (if M4 lands).
 - **Data:** the customer's own analog footage if we can get it. The public fallback is **MEVA** (IARPA, CC-BY-4.0, multi-camera).
 
+## 8a. Build and test footage (no customer feed)
+
+| Source | What it gives us | Licence | Use |
+|---|---|---|---|
+| **MEVA** (Kitware / IARPA): anonymous public S3 bucket `s3://mevadata-public-01`, ~328 h, synchronised multi-camera, site map, person tracks annotated | Outdoor EO at 1920×1072; indoor; **IR camera G474 at 352×240**, which is close to analog CIF resolution and a good proxy for our cameras | **CC-BY-4.0** (confirmed from `mevadata.org/resources/MEVA-data-license.txt`) | **Primary.** We pick 5 cameras from one time window (e.g. 2018-03-07 16:50 at the school site) to make the demo wall. The annotations give FA/h and recall ground truth. Commercial demo use is fine with attribution |
+| **VIRAT** (Kitware) | Far-field outdoor surveillance of parking lots and walkways | Licence agreement gated at viratdata.org (check its terms) | Secondary eval only |
+| **UNIRI-TID** (Univ. of Rijeka) | LWIR **night walking and running in forest borderland**: the closest match to a perimeter scenario | Licence not confirmed (IEEE DataPort, login needed) | IR eval, if its licence allows |
+| Our own staged clips | A person walking a fence line by day and night with a consumer IR camera | Ours | Demo "hero" moments, if time allows |
+| Excluded | WILDTRACK, EPFL, MOT20, i.c.sens, LLVIP | Research-only or non-commercial | — |
+
+**Simulated cameras:** MediaMTX re-streams each looped MEVA clip as `rtsp://localhost:8554/cam1..5`. The app always goes through the RTSP code path, so swapping in the customer's DVR later is a config change only. To simulate analog, a preprocessing option downscales to 704×480 and adds interlace and noise.
+
+**No public live streams.** The ones that exist are unreliable, of unknown licence, and break the air-gap story.
+
 ## 9. Still open (none of these block M0–M1)
 
-1. The DVR/NVR make and model, and its RTSP URL pattern and sub-stream resolution.
-2. Whether the customer can share footage, especially night fence walks.
+1. The DVR/NVR make and model, and its RTSP URL pattern and sub-stream resolution. Deferred, since there's no customer access for now.
+2. Whether the customer can share footage later, especially night fence walks.
 3. The exact demo date and venue hardware: is the A100 ours or theirs?
 
 ## 10. Out of scope

@@ -25,7 +25,8 @@ It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../
 - **No identification.** No face recognition, face crops stored as such, watchlists or identity store. Cross-camera linking uses appearance embeddings and topology only, and embeddings expire with the incident.
 - **No network at runtime.** No CDN, no Google Fonts, no telemetry, no model download on first run. Vendor everything and checksum the weights.
 - **Licences:** Apache-2.0, MIT or BSD only. **No AGPL**, so no `ultralytics` (fusion_int's optional `cv_service.py` uses YOLO; don't copy it). Gemma and Llama licences are flagged for legal review, not hidden.
-- **Provenance:** no PRC-origin models or weights (Qwen, InternVL, YOLOX/Megvii, …).
+- **Provenance:** **US-origin open-weight models only.** That means no Qwen, InternVL, YOLOX/Megvii or Mistral, even when the shared Ollama host has them (it has `qwen2.5`, `bdap2.5`, `red-team` (qwen25vl) and `mistral-small3.2`; never select them).
+- **Data:** build and test on **MEVA** (CC-BY-4.0; attribute Kitware and IARPA). Don't commit footage. A fetch script pulls it into gitignored `footage/`.
 - **Nothing invented** (Lynx Eye's rule). No fabricated FA/h, recall, latency, customer or accreditation claim. Unmeasured figures are written `MEASURE`.
 - **Hedged outputs.** The VLM says what it can't see. In IR, colour is `unknown`, never guessed. Don't remove a hedge to make a card read better.
 - **VLM once per track, never per frame.**
