@@ -1,0 +1,76 @@
+"""tw-vision HTTP surface: health, camera status, MJPEG per camera (CF routes HTTP only, so no WebRTC).
+
+    uv run uvicorn tw_vision.app:app --port 8090
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response, StreamingResponse
+
+from . import config
+from .bus import Publisher
+from .worker import CameraWorker
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+workers: dict[str, CameraWorker] = {}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    s = config.load()
+    bus = Publisher(s.rabbit_uri)
+    for cam in s.cameras:
+        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality)
+        workers[cam.id] = w
+        w.start()
+    yield
+
+
+app = FastAPI(title="tw-vision", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
+
+
+def _worker(cam: str) -> CameraWorker:
+    if cam not in workers:
+        raise HTTPException(404, f"unknown camera {cam}")
+    return workers[cam]
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"ok": all(w.is_alive() for w in workers.values()), "cameras": len(workers)}
+
+
+@app.get("/cams")
+def cams() -> list[dict]:
+    return [w.status() for w in workers.values()]
+
+
+@app.get("/cams/{cam}/snapshot.jpg")
+def snapshot(cam: str) -> Response:
+    w = _worker(cam)
+    if w.jpeg is None:
+        raise HTTPException(503, "no frame yet")
+    return Response(w.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/cams/{cam}/mjpeg")
+def mjpeg(cam: str) -> StreamingResponse:
+    w = _worker(cam)
+
+    def parts() -> Iterator[bytes]:
+        seen = -1
+        while True:
+            with w.new_frame:
+                w.new_frame.wait_for(lambda: w.frame_seq != seen, timeout=5)
+                jpeg, seen = w.jpeg, w.frame_seq
+            if jpeg:
+                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
+
+    return StreamingResponse(parts(), media_type="multipart/x-mixed-replace; boundary=frame")

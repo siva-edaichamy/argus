@@ -1,0 +1,28 @@
+# Simulated perimeter cameras (MEVA, CC-BY-4.0). `file` is used in dev mode, `rtsp` on CF (tw-cams).
+# Zones are polygons in normalised [0,1] image coordinates; drawn properly with the zone editor in M2.
+cameras:
+  - id: cam1
+    name: School north lawn
+    mode: eo
+    file: loops/cam1.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam1
+  - id: cam2
+    name: School east walk
+    mode: eo
+    file: loops/cam2.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam2
+  - id: cam3
+    name: Bus depot lot
+    mode: eo
+    file: loops/cam3.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam3
+  - id: cam4
+    name: Bus depot gate
+    mode: eo
+    file: loops/cam4.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam4
+  - id: cam5
+    name: School perimeter (IR)
+    mode: ir
+    file: loops/cam5.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam5

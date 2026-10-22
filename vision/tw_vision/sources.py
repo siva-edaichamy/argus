@@ -1,0 +1,47 @@
+"""Frame sources behind one interface: looped files (dev, demo fallback) and RTSP (tw-cams, DVR).
+
+Both yield ``(captured_at_utc, rgb ndarray)`` sampled down to ``fps``. Files are paced to
+real time and loop forever; RTSP reconnects with backoff.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+import av
+import numpy as np
+
+log = logging.getLogger(__name__)
+Frame = tuple[datetime, np.ndarray]
+
+
+def frames(url: str, fps: float) -> Iterator[Frame]:
+    is_file = not url.startswith(("rtsp://", "rtsps://"))
+    backoff = 1.0
+    while True:
+        try:
+            yield from _read(url, fps, paced=is_file)
+            backoff = 1.0  # file reached EOF cleanly: loop
+        except (av.FFmpegError, OSError) as e:
+            log.warning("source %s: %s; retry in %.0fs", url, e, backoff)
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 30)
+
+
+def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
+    opts = {"rtsp_transport": "tcp", "stimeout": "5000000"} if not paced else {}
+    with av.open(url, options=opts, timeout=10) as c:
+        stream = c.streams.video[0]
+        stream.thread_type = "AUTO"
+        period, next_due, t0 = 1.0 / fps, 0.0, time.monotonic()
+        for frame in c.decode(stream):
+            t = float(frame.time) if frame.time is not None else time.monotonic() - t0
+            if t < next_due:
+                continue
+            next_due = max(next_due + period, t - period)  # fixed cadence; don't burst after a stall
+            if paced and (lag := t - (time.monotonic() - t0)) > 0:
+                time.sleep(lag)
+            yield datetime.now(UTC), frame.to_ndarray(format="rgb24")
