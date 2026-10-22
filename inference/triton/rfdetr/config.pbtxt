@@ -1,0 +1,23 @@
+# RF-DETR Medium (Roboflow, Apache-2.0), COCO-91 classes; terriwatch keeps class 1 (person).
+# Input: RGB, 576x576, ImageNet-normalised, NCHW. Outputs: dets = cxcywh normalised, labels = class logits.
+name: "rfdetr"
+platform: "onnxruntime_onnx"
+max_batch_size: 0
+input [ { name: "input", data_type: TYPE_FP32, dims: [ 1, 3, 576, 576 ] } ]
+output [
+  { name: "dets",   data_type: TYPE_FP32, dims: [ 1, 300, 4 ] },
+  { name: "labels", data_type: TYPE_FP32, dims: [ 1, 300, 91 ] }
+]
+# Two copies on the GPU so the five cameras don't queue behind one another.
+instance_group [ { kind: KIND_GPU, count: 2 } ]
+optimization {
+  execution_accelerators {
+    gpu_execution_accelerator : [ {
+      name : "tensorrt"
+      parameters { key: "precision_mode" value: "FP16" }
+      parameters { key: "max_workspace_size_bytes" value: "2147483648" }
+      parameters { key: "trt_engine_cache_enable" value: "1" }
+      parameters { key: "trt_engine_cache_path" value: "/models/rfdetr/trt_cache" }
+    } ]
+  }
+}
