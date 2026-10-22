@@ -1,0 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+# weights, footage, outputs
+models/**/*.pt
+models/**/*.pth
+models/**/*.onnx
+models/**/*.engine
+models/**/*.gguf
+footage/
+clips/
+snapshots/
+bundle/
