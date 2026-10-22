@@ -2,27 +2,27 @@
 # Zones are polygons in normalised [0,1] image coordinates; drawn properly with the zone editor in M2.
 cameras:
   - id: cam1
-    name: School north lawn
+    name: Campus lawn edge
     mode: eo
     file: loops/cam1.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam1
   - id: cam2
-    name: School east walk
+    name: North walkways
     mode: eo
     file: loops/cam2.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam2
   - id: cam3
-    name: Bus depot lot
+    name: Building rear - loading
     mode: eo
     file: loops/cam3.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam3
   - id: cam4
-    name: Bus depot gate
+    name: East side path
     mode: eo
     file: loops/cam4.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam4
   - id: cam5
-    name: School perimeter (IR)
+    name: Bus lot (thermal)
     mode: ir
     file: loops/cam5.mp4
     rtsp: rtsp://tw-cams.apps.internal:8554/cam5

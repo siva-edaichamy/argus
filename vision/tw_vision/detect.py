@@ -10,13 +10,9 @@ import logging
 from dataclasses import dataclass
 
 import numpy as np
-from PIL import Image
 
 log = logging.getLogger(__name__)
-SIZE = 576
 PERSON = 1  # COCO-91 category id
-MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
-STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
 @dataclass(frozen=True)
@@ -49,9 +45,8 @@ class Detector:
 
     def __call__(self, rgb: np.ndarray) -> list[Detection]:
         h, w = rgb.shape[:2]
-        x = np.asarray(Image.fromarray(rgb).resize((SIZE, SIZE), Image.BILINEAR), dtype=np.float32) / 255.0
-        x = ((x - MEAN) / STD).transpose(2, 0, 1)[None].copy()
-        inp = self._th.InferInput("input", list(x.shape), "FP32")
+        x = np.ascontiguousarray(rgb[None], dtype=np.uint8)  # resize + normalise happen in the model graph
+        inp = self._th.InferInput("frame", list(x.shape), "UINT8")
         inp.set_data_from_numpy(x, binary_data=True)
         out = [self._th.InferRequestedOutput(n, binary_data=True) for n in ("dets", "labels")]
         res = self._client.infer(self.model, [inp], outputs=out)

@@ -1,6 +1,6 @@
 # The five simulated perimeter cameras, taken from MEVA (Kitware / IARPA, CC-BY-4.0).
-# Window 2018-03-07 17:00-17:10: four EO cameras with annotated person tracks, plus IR
-# camera G474 (352x240, close to analog resolution). Two consecutive 5-minute clips per camera.
+# Window 2018-03-07 17:00-17:10, outdoor cameras only (picked from a contact sheet of all 27):
+# lawn edge, open walkways, building rear (garage/loading), side path, and thermal G476 (352x240).
 bucket: mevadata-public-01
 drop: drops-123-r13
 date: "2018-03-07"
@@ -12,8 +12,8 @@ transcode:
   height: 480
   fps: 15
 cameras:
-  - {cam: cam1, meva: G299, site: school, mode: eo}
-  - {cam: cam2, meva: G336, site: school, mode: eo}
-  - {cam: cam3, meva: G340, site: bus,    mode: eo}
-  - {cam: cam4, meva: G331, site: bus,    mode: eo}
-  - {cam: cam5, meva: G474, site: school, mode: ir}
+  - {cam: cam1, meva: G336, site: school,   mode: eo}
+  - {cam: cam2, meva: G436, site: hospital, mode: eo}
+  - {cam: cam3, meva: G301, site: admin,    mode: eo}
+  - {cam: cam4, meva: G300, site: school,   mode: eo}
+  - {cam: cam5, meva: G476, site: bus,      mode: ir}

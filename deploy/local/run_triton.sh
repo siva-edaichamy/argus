@@ -9,7 +9,8 @@ export DOCKER_CONFIG=${DOCKER_CONFIG:-$HOME/.docker-tw}
 
 IMAGE=${TRITON_IMAGE:-nvcr.io/nvidia/tritonserver:26.09-py3}
 REPO_DIR=$(cd "$(dirname "$0")/../.." && pwd)
-WEIGHTS=${TW_MODELS_DIR:-/mnt/c/Users/$(cmd.exe /c "echo %USERNAME%" 2>/dev/null | tr -d '\r')/AppData/Local/terriwatch/models}
+WIN_USER=$(echo "$REPO_DIR" | sed -n 's#^/mnt/c/Users/\([^/]*\)/.*#\1#p')
+WEIGHTS=${TW_MODELS_DIR:-/mnt/c/Users/$WIN_USER/AppData/Local/terriwatch/models}
 MODELS=$HOME/tw-models
 
 for m in "$REPO_DIR"/inference/triton/*/; do
