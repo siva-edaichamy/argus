@@ -26,7 +26,10 @@ GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu P
 | Platform preference | When there's a choice, prefer **RabbitMQ, SCDF, Tanzu Platform, Tanzu Data Lake, Greenplum and GemFire** over other tools (user, 2026-10-22) |
 | Foundation | The **same foundation as fusion_int**: `api.sys.tpcf.vmwaretag.net`, org `demos`, new space `terriwatch` |
 | SCDF processors | **Java 21 / Spring Boot 3 / Spring Cloud Stream** (Rabbit binder), deployed as jars. Use SCDF's prebuilt apps (`jdbc-sink`, `geode-sink`, `filter`) where they fit |
-| GPU services | Python 3.11, **on the A100 host, outside CF**. This matches the Lynx Eye pattern: GPUs live off-platform and CF apps call them |
+| Where logic runs | **All processing logic runs on Tanzu Platform** (user, 2026-10-22). The A100 host is an **inference appliance only**: Ollama for the VLM, plus NVIDIA Triton Inference Server (BSD-3, US) for RF-DETR and OSNet. None of our code runs on it, only model servers and a model repository |
+| Vision app | `tw-vision`, Python 3.11 on CF (Python buildpack, vendored wheels). **One instance per camera** (`CF_INSTANCE_INDEX` picks the camera) for decode, tracking, zones, persistence, colour and publishing. It calls Triton over HTTP/gRPC for detection and embedding |
+| Camera wall video | CF routes only HTTP/TCP, so no WebRTC (it needs UDP). `tw-vision` serves annotated **MJPEG** (or LL-HLS) over HTTP, at about 1 s latency (`MEASURE`) |
+| Simulated cameras | **MediaMTX as a CF app** (binary buildpack) on an internal route, looping MEVA pre-transcoded to 704×480. The customer's DVR later is an egress rule plus a config change |
 | VLM path | The **Tanzu GenAI `ai-models` proxy** (`gemma4:26b` plan), bound to the describe processor. Fallback: direct Ollama `gemma3:12b` as a user-provided service |
 | GemFire | The user will **install the Tanzu GemFire tile** on the foundation. We plan for a marketplace binding |
 | Clips | Snapshots go in GemFire with a time limit. Recent clips stay on the A100 host's disk for fast playback. A scheduled archive copies them to **Tanzu Data Lake** |
@@ -77,24 +80,26 @@ GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu P
 ## 5. Architecture
 
 ```
- A100 GPU HOST (enclave, outside CF)                 TANZU PLATFORM  (org demos / space terriwatch)
- ────────────────────────────────────                ──────────────────────────────────────────────────
- MediaMTX  rtsp://…/cam1..5                           RabbitMQ (p.rabbitmq)
-  (looped MEVA now; customer DVR later)                 tw.zone-events  (stream; replayable)
-     │                                                  tw.alarms       (fan-out to console)
- tw-vision  (Python, GPU)                                     │
-   decode/deinterlace → RF-DETR (TRT FP16)            SCDF stream "terriwatch"  (Java / Spring Cloud Stream)
-   → tracker → zones + ~1 s persistence gate            rabbit ─▶ tw-alarm ─▶ tw-describe ─▶ tw-correlate
-   → best crop + OSNet embedding                          │         │            │              │
-   → publish zone-event ──────────────────────────────▶   │   NEW alarm in   GenAI proxy    GemFire vector
-   snapshot → GemFire; clip buffer → edge disk            │   GemFire        (gemma4:26b)   (re-ID, TTL)
-                                                          └─ tap ─▶ jdbc-sink ─▶ Greenplum (tw_bronze/silver/gold)
- Ollama (behind the GenAI proxy)
-                                                      tw-console  (FastAPI + static UI, Python buildpack)
- Browser ◀── WebRTC video from MediaMTX ──────────        reads GemFire alarms; ack/clear → RabbitMQ → audit
- Browser ◀── SSE alarm/track updates ───────────── tw-console
+ TANZU PLATFORM  (org demos / space terriwatch) ── all processing logic ──────────────────────────────
+  tw-cams (MediaMTX, binary buildpack)   rtsp://tw-cams.apps.internal:8554/cam1..5   (looped MEVA @704×480)
+        │ RTSP over the internal route
+  tw-vision ×5 instances (Python)  decode → [Triton: RF-DETR] → tracker → zones + ~1 s persistence
+        │                          → best crop → [Triton: OSNet] → colour k-means → publish zone-event
+        │                          → annotated MJPEG for the wall; snapshot + clip ring buffer
+        ▼
+  RabbitMQ (p.rabbitmq)   tw.zone-events (stream, replayable) · tw.alarms · tw.commands
+        ▼
+  SCDF stream "terriwatch"  (Java / Spring Cloud Stream)
+     rabbit ─▶ tw-alarm ─▶ tw-describe ─▶ tw-correlate
+                 │            │ GenAI proxy (ai-models: gemma4:26b) → Ollama on the A100
+                 │            └─▶ GemFire (parked: in-memory AlarmStore / ReidGallery until the tile lands)
+                 └─ tap ─▶ jdbc-sink ─▶ Greenplum  tw_bronze → tw_silver → tw_gold
+  tw-console (FastAPI + Lynx-style UI)   SSE alarms, ack/clear → tw.commands → audit
 
- Tanzu Data Lake (HDFS) ◀── PXF ── Greenplum : archive of bronze events and clips; MEVA ground truth for eval
+ A100 HOST ── inference appliance only, no app logic ──────────────────────────────────────────────────
+  Triton Inference Server (RF-DETR TensorRT FP16, OSNet)      Ollama (Gemma 4 / Gemma 3)
+
+ Greenplum ── PXF ──▶ Tanzu Data Lake (HDFS): bronze/clip archive, MEVA ground truth for eval
 ```
 
 **Where each technology does real work:**
@@ -165,7 +170,9 @@ Greenplum conventions apply: AO + zstd fact tables, `DISTRIBUTED BY` a natural k
 | The GenAI proxy strips images or can't take multimodal input | Bind direct Ollama (`gemma3:12b`) as a user-provided service. Checked in M0 |
 | No JDK or Maven on the workstation | Install Temurin 21 with winget and use the Maven wrapper in the repo (M0) |
 | SCDF can't reach Maven Central from the air gap | Host the jars on a static CF app and register them by HTTP URL |
-| The edge host can't reach the foundation (network path) | Confirm in M0. Fallback: run RabbitMQ on the edge and federate or shovel it to `p.rabbitmq` |
+| CF apps can't reach the A100's Triton or Ollama ports | Add an application security group (ASG) for the A100 host. The GenAI proxy already reaches Ollama |
+| CPU decode on Diego cells is too slow | Pre-transcode to 704×480 and sample at 5–10 fps. Size the instances to 1–2 GB memory (`MEASURE`) |
+| The MJPEG wall looks choppy | Use LL-HLS from `tw-cams` through an HTTP route, with overlays drawn client-side from SSE boxes |
 | 3 weeks is tight for two languages and five services | M4 and M5 are already cut. The Java processors stay thin, and the logic that needs per-frame data stays in Python on the edge |
 
 ## 11. Still open

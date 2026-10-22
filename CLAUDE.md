@@ -37,8 +37,9 @@ It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../
 
 | Layer | Choice |
 |---|---|
-| Edge (A100 host, outside CF) | Python 3.11 (`uv`): `tw-vision` for ingest, detection, tracking, zones and embeddings; MediaMTX; Docker + NVIDIA Container Toolkit |
-| Detection / tracking / re-ID | RF-DETR → TensorRT FP16; OC-SORT / BoT-SORT (our own implementation); OSNet |
+| Where logic runs | **All processing logic runs on Tanzu Platform.** The A100 is an inference appliance only (Triton + Ollama); none of our code runs on it |
+| Vision | `tw-vision`, Python 3.11 on CF, one instance per camera: decode, tracking, zones, persistence, colour, publishing. It calls Triton for RF-DETR (TensorRT FP16) and OSNet |
+| Cameras (simulated) | `tw-cams`: MediaMTX on CF (binary buildpack), looping MEVA at 704×480 on an internal route |
 | Event bus | **Tanzu RabbitMQ** (`p.rabbitmq`): `tw.zone-events` stream, `tw.alarms` |
 | Pipeline | **SCDF** stream `terriwatch`: `tw-alarm`, `tw-describe`, `tw-correlate` in **Java 21 / Spring Boot 3 / Spring Cloud Stream**, plus prebuilt `jdbc-sink` |
 | VLM | Gemma 4 26B via the **Tanzu GenAI `ai-models` proxy** (fallback: direct Ollama `gemma3:12b` at `env:OLLAMA_BASE_URL`) |
@@ -57,10 +58,9 @@ Match `../lynx_eye/prototype/lane7.html`: dark navy gradient ground (`--bg #141D
 ```
 terriwatch/
   CLAUDE.md  PLAN.md  HANDOFF.md  README.md  .env.example
-  edge/          Python, runs on the A100 host
-    vision/      ingest (rtsp|file|v4l2), detect, track, zones, embed, publish to RabbitMQ
-    mediamtx/    looped-RTSP config for the simulated cameras
-    models/      weight manifests + checksums (weights gitignored)
+  vision/        tw-vision (CF app): ingest (rtsp|file), Triton client, track, zones, publish
+  cams/          tw-cams (CF app): MediaMTX + looped-RTSP config
+  inference/     A100 appliance: Triton model repository manifests + checksums (weights gitignored)
   stream/        Java 21 / Spring Cloud Stream, Maven multi-module
     tw-alarm/  tw-describe/  tw-correlate/  tw-common/
     terriwatch.stream   SCDF stream definition
