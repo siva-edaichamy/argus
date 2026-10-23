@@ -35,7 +35,11 @@ GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu P
 | VLM path | The **Tanzu GenAI `ai-models` proxy** (`gemma4:26b` plan), bound to the describe processor. Fallback: direct Ollama `gemma3:12b` as a user-provided service |
 | GemFire | The user will **install the Tanzu GemFire tile** on the foundation. We plan for a marketplace binding |
 | Clips | Snapshots go in GemFire with a time limit. Recent clips stay on the A100 host's disk for fast playback. A scheduled archive copies them to **Tanzu Data Lake** |
-| UI | **Lynx Eye's visual language** (`lynx_eye/prototype/lane7.html`): dark navy ground, glass cards, Barlow plus IBM Plex Mono, ok/warn/crit tokens, light and dark themes. Simple, intuitive, good-looking. Vanilla JS with no build step, and fonts vendored |
+| UI | **Lynx Eye's layout language** (`lynx_eye/prototype/lane7.html`): glass cards, Barlow plus IBM Plex Mono, ok/warn/crit tokens, light and dark themes. Simple, intuitive, good-looking. Vanilla JS with no build step, and fonts vendored |
+| Audience and palette (user, 2026-10-22) | The demo is for an agency under the **U.S. Department of State**. Palette from the State ECA Design Guide: Dark Blue `#0A2240` (Pantone 289 C) and Yellow `#E0B624`; confirm against the agency's current brand guide. **Colours only: no State seal or agency marks** (seal use is legally restricted). An original Capitol / Washington Monument silhouette is the American motif |
+| Console views (user, 2026-10-22) | **Wall** (5 tiles + spotlight + alarm queue), **Split** (5 feeds fill the screen), **Dashboard** (site summary → per-camera drill-down). Two highlight levels: blue = person in view, red = person in a protected zone (alarm) |
+| Agentic AI (user, 2026-10-22) | **One chat agent ("Ask") only**, to query the recorded detections. Read-only: it picks from fixed query tools (`tw_console/agent.py`) and never writes SQL, acts on alarms or identifies anyone. Gemma 4 26B (tool calling; Gemma 3 12B has none), `reasoning_effort=none`. **Not** on the alarm path; no multi-agent system, no incident-analyst agent |
+| Activity record | Every zone event, every tracked person (summary at track end) and every alarm decision lands in Greenplum. SCDF `jdbc-sink` is the target; until the foundation API is reachable from the workstation, `tw_console.devsink` stands in (same streams, same tables) |
 | Demo date | **Under 3 weeks** (target: before 2026-11-12, exact date TBD) |
 
 ### What's on the foundation today (checked 2026-10-22 with `cf marketplace`)
