@@ -84,12 +84,58 @@ Camera bitrates assume 4 Mbit/s per 2K stream (our clip). Real cameras range abo
 - RabbitMQ, Greenplum, the console and the Ask agent carry **events, not video**, a few per person per camera. They are not the constraint at these sizes. That is an estimate; their load was not part of this test.
 - The console wall can't show 300 live videos. Idle cameras would show a periodic snapshot, with live video only for the cameras that are alarming.
 
-## Ways to fit more cameras on each GPU (not yet measured)
+## Ways to fit more cameras on each GPU
 
 | Change | Expected effect | Effort |
 |---|---|---|
 | 5 fps instead of the dev default of 10 | 2× cameras per GPU (measured above) | config |
 | Send JPEG, decode on the GPU | ~13× less network; lets the GPU sit on another host at scale | moderate |
 | Dynamic batching (re-export the model with a batch dimension) | usually a large throughput gain for detectors: `MEASURE` | moderate |
-| Skip frames with no motion | large on a quiet perimeter; must keep people who stand still | moderate |
+| CPU motion prefilter | built, `TW_PREFILTER=on`: measured below | done |
 | Smaller RF-DETR (Small or Nano, also Apache-2.0) | faster but less accurate at range: `MEASURE` recall first | low |
+
+## CPU motion prefilter (`TW_PREFILTER=on`)
+
+Run 2026-10-23. Off by default; turn it on for every camera with `TW_PREFILTER=on`, or per camera with `prefilter: on|off` in `cameras.yaml`.
+
+**How it works.** Each frame is shrunk to about 160 px, compared with a slowly learned background, and the changed pixels are counted. There is no model, and it costs about **1 ms of CPU per frame**.
+
+A frame is sent to the GPU when any of these is true:
+- something moved in or near a zone (within 15% of the frame around it);
+- someone is already being tracked, so a person standing still is never dropped;
+- 2 s have passed since the last detection (a safety net).
+
+Motion inside exclusion zones is ignored.
+
+**Does it lose alarms?** `eval/load/prefilter_check.py` replays the full 10-minute loop of all five cameras at 5 fps. It compares zone alarms with the prefilter off and on, using the same detections and the zones drawn in the console.
+
+| Camera | Frames skipped | Nobody in view | Skipped while nobody in view | Alarms off → on | Missed | Extra |
+|---|---|---|---|---|---|---|
+| cam1 lawn | 1.4% | 28% | 4.5% | 83 → 83 | 0 | 0 |
+| cam2 walkways | 0% | 0% | — | 54 → 54 | 0 | 0 |
+| cam3 loading | 89.6% | 100% | 89.6% | 0 → 0 | 0 | 0 |
+| cam4 side path | 80.4% | 92.5% | 86.9% | 2 → 2 | 0 | 0 |
+| cam5 thermal | 22.9% | 31% | 69.8% | 8 → 8 | 0 | 0 |
+| **All** | **39.0%** | 50% | **76.8%** | **147 → 147** | **0** | **0** |
+
+Notes on the table:
+- All matched alarms fired on the same frame.
+- cam1 skips little even with nobody in view: its enlarged zone covers most of the picture, and trees and slight camera shake register as motion. That is the safe failure, because the frame just goes to the GPU.
+- At 5 fps with a 2 s heartbeat, the most a camera can skip is 90%, which cam3 reaches.
+
+**Load test with the prefilter on** (SD footage, 5 fps, same harness as above):
+
+| Cameras | Prefilter | Skipped | Keeping up | GPU frames/s | GPU busy | Triton queue |
+|---|---|---|---|---|---|---|
+| 50 | off | — | 100% (at the limit) | 248 | 83% | 162 ms |
+| 50 | on | 40% | 100% | 159 | 60% | 3.5 ms |
+| 75 | on | 41% | 100% (at the limit) | 224 | 80% | 187 ms |
+| 100 | on | 47% | 40% | 221 | 80% | 268 ms |
+
+On the MEVA campus footage, where people are almost always walking through, the prefilter lifts one GPU from **50 to 75 SD cameras** at 5 fps. CPU use did not change measurably.
+
+**Estimate for a quiet perimeter.** The GPU load per camera is about the share of time someone is in view, plus about 23% of the rest. The 23% is the measured share of empty frames that still went to the GPU.
+- With people in view 10% of the time, a camera needs about 0.3 of its full GPU load, so **about 3× the cameras per GPU**.
+- A busy gate gains almost nothing.
+
+This is an estimate from the measured skip rates, not a measured quiet-site run.

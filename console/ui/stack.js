@@ -15,8 +15,9 @@ const ICON = {
 const STEPS = [
   { id: "cam", n: 1, title: "Cameras", what: "Five perimeter cameras stream live video. Any RTSP camera plugs in the same way.",
     tech: ["RTSP / video files", "MEVA test footage"], status: "live", metric: () => [`${S.cameras.filter((c) => c.state === "live").length}/${S.cameras.length || 5}`, "cameras live"] },
-  { id: "eye", n: 2, title: "Spot people", what: "An AI vision model looks at every frame and finds the people in it.",
-    tech: ["RF-DETR Medium (US)", "NVIDIA Triton · GPU"], status: "live", metric: () => [`${avgDet()} ms`, "per frame"] },
+  { id: "eye", n: 2, title: "Spot people", what: "An AI vision model finds the people in each frame. An optional CPU prefilter skips frames where nothing moved.",
+    tech: ["RF-DETR Medium (US)", "NVIDIA Triton · GPU", "CPU motion prefilter"], status: "live",
+    metric: () => [`${avgDet()} ms`, prefilterLabel()] },
   { id: "zone", n: 3, title: "Follow & check zones", what: "Follows each person and checks if they cross a fence line or stay in a protected area.",
     tech: ["Argus vision service", "zones & policies"], status: "live", metric: () => [String(inViewNow()), "people in view now"] },
   { id: "bus", n: 4, title: "Event bus", what: "Each zone event is published once, in order, and kept for replay.",
@@ -53,6 +54,12 @@ const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, ti
 function avgDet() {
   const d = S.cameras.filter((c) => c.state === "live" && c.detector).map((c) => c.det_ms);
   return d.length ? Math.round(d.reduce((a, b) => a + b, 0) / d.length) : "—";
+}
+function prefilterLabel() {
+  const on = S.cameras.filter((c) => c.state === "live" && c.prefilter?.on);
+  if (!on.length) return "per frame · prefilter off";
+  const pct = Math.round(on.reduce((a, c) => a + c.prefilter.skipped_pct, 0) / on.length);
+  return `per frame · ${pct}% skipped on CPU (${on.length}/${S.cameras.length} cams)`;
 }
 function inViewNow() { return S.cameras.reduce((n, c) => n + (c.state === "live" ? c.tracks || 0 : 0), 0); }
 

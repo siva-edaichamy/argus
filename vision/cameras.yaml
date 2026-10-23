@@ -4,6 +4,7 @@
 # Zones are polygons in normalised [0,1] image coordinates (x right, y down); a person alarms when
 # their feet are inside for TW_DWELL_S. Placed from observed foot traffic (2026-10-22) so each zone
 # is quiet most of the loop and crossed now and then.
+# `prefilter: on|off` on a camera overrides TW_PREFILTER (the CPU motion prefilter) for that camera only.
 cameras:
   - id: cam1
     name: Campus lawn edge

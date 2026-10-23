@@ -63,7 +63,7 @@ def triton_cpu() -> float | None:
 
 
 def scenario(n: int, fps: float, clip: str, scale: int, per_proc: int, warmup: float, window: float,
-             metrics_url: str) -> dict:
+             metrics_url: str, prefilter: bool = False) -> dict:
     procs = []
     for first in range(0, n, per_proc):
         k = min(per_proc, n - first)
@@ -71,6 +71,8 @@ def scenario(n: int, fps: float, clip: str, scale: int, per_proc: int, warmup: f
                "--warmup", str(warmup), "--window", str(window), "--clips", *CLIPS[clip]]
         if scale:
             cmd += ["--scale", str(scale)]
+        if prefilter:
+            cmd += ["--prefilter"]
         procs.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True))
     time.sleep(warmup + 2)
     stop, gpu = threading.Event(), []
@@ -92,7 +94,8 @@ def scenario(n: int, fps: float, clip: str, scale: int, per_proc: int, warmup: f
     per = lambda k: round((m1[k] - m0[k]) / calls / 1000, 2) if calls else None
     lat95 = [p["det_p95"] for p in parts if p["det_p95"] is not None]
     return {
-        "cams": n, "fps_target": fps, "clip": clip, "scale": scale or None, "per_proc": per_proc,
+        "cams": n, "fps_target": fps, "clip": clip, "scale": scale or None, "per_proc": per_proc, "prefilter": prefilter,
+        "skipped_pct": round(statistics.mean(p["skipped_pct"] for p in parts), 1) if prefilter and parts else None,
         "size": parts[0]["size"] if parts else None, "reported": len(fps_all),
         "fps_mean": round(statistics.mean(fps_all), 2) if fps_all else 0,
         "fps_min": round(min(fps_all), 2) if fps_all else 0,
@@ -122,12 +125,13 @@ def main() -> None:
     ap.add_argument("--window", type=float, default=40)
     ap.add_argument("--metrics", default="http://127.0.0.1:8002/metrics")
     ap.add_argument("--label", default="")
+    ap.add_argument("--prefilter", action="store_true", help="CPU motion prefilter on in every simulated camera")
     a = ap.parse_args()
     out = BASE / "loadtest" / "results.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     for fps in a.fps:
         for n in a.cams:
-            r = scenario(n, fps, a.clip, a.scale, a.per_proc, a.warmup, a.window, a.metrics)
+            r = scenario(n, fps, a.clip, a.scale, a.per_proc, a.warmup, a.window, a.metrics, a.prefilter)
             r["label"] = a.label
             with out.open("a") as f:
                 f.write(json.dumps(r) + "\n")

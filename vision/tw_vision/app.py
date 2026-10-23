@@ -17,6 +17,7 @@ from fastapi.responses import Response, StreamingResponse
 from . import config
 from .bus import ConfigListener, Publisher
 from .detect import Detector
+from .prefilter import MotionPrefilter
 from .worker import CameraWorker
 from .zones import Policy, Zone
 
@@ -33,11 +34,15 @@ async def lifespan(_: FastAPI):
         detector = Detector(s.triton_url, threshold=s.det_threshold)
         logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, detector.ready())
     for cam in s.cameras:
-        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz)
+        on = s.prefilter if cam.prefilter is None else cam.prefilter
+        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz,
+                         MotionPrefilter(s.prefilter_settings) if on else None)
         workers[cam.id] = w
         w.start()
     if s.rabbit_uri:
         ConfigListener(s.rabbit_uri, apply_config).start()
+    logging.getLogger(__name__).info("CPU prefilter on for: %s",
+                                     ", ".join(c for c, w in workers.items() if w.prefilter) or "none")
     yield
 
 

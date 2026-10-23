@@ -19,6 +19,7 @@ from .detect import Detector
 from .sources import frames
 from .track import Track, Tracker
 from .detect import Detection
+from .prefilter import MotionPrefilter
 from .zones import Zone, ended, excluded, gate
 
 log = logging.getLogger(__name__)
@@ -41,10 +42,11 @@ def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
 
 class CameraWorker(threading.Thread):
     def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int,
-                 detector: Detector | None, site_tz: tzinfo):
+                 detector: Detector | None, site_tz: tzinfo, prefilter: MotionPrefilter | None = None):
         super().__init__(name=cam.id, daemon=True)
         self.cam, self.fps, self.bus, self.q = cam, fps, bus, jpeg_quality
         self.detector, self.site_tz = detector, site_tz
+        self.prefilter = prefilter  # None: every frame goes to the detector
         self.zones: list[Zone] = list(cam.zones)  # replaced whole when the console publishes new zones
         self.zones_version: int | str = "cameras.yaml"
         self._retired: list[Zone] = []           # zones removed while someone was alarmed in them
@@ -74,6 +76,7 @@ class CameraWorker(threading.Thread):
             "last_frame_at": self.last_frame_at, "detector": self.detector is not None,
             "det_ms": round(self.det_ms, 1), "det_errors": self.det_errors, "tracks": len(self.live_tracks),
             "zones": [z.view() for z in self.zones], "zones_version": self.zones_version,
+            "prefilter": self.prefilter.view() if self.prefilter else {"on": False},
         }
 
     def _event(self, kind: str, t: Track, zone, captured_at: datetime, rgb: np.ndarray | None) -> dict:
@@ -130,7 +133,10 @@ class CameraWorker(threading.Thread):
             now = time.monotonic()
             self.size = (rgb.shape[1], rgb.shape[0])
             live: list[Track] = []
-            if self.detector is not None:
+            # The prefilter only decides whether to ask the detector; a skipped frame still reaches the wall.
+            ask = self.detector is not None and (
+                self.prefilter is None or self.prefilter.wants(rgb, self.zones, bool(self.tracker.tracks), now))
+            if ask:
                 try:
                     t0 = time.perf_counter()
                     dets = self.detector(rgb)

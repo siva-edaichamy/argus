@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 
 from zoneinfo import ZoneInfo
 
+from .prefilter import PrefilterSettings, enabled_by_env
 from .zones import FULL_FRAME, Policy, Zone
 
 REPO = Path(__file__).resolve().parents[2]
@@ -26,6 +27,7 @@ class Camera:
     mode: str  # "eo" | "ir"
     url: str  # file path or rtsp:// URL
     zones: list[Zone] = field(default_factory=lambda: [FULL_FRAME])
+    prefilter: bool | None = None  # per-camera override of TW_PREFILTER; None = follow the setting
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,8 @@ class Settings:
     jpeg_quality: int
     det_threshold: float
     site_tz: ZoneInfo  # zone schedules ("after hours") are evaluated in the site's local time
+    prefilter: bool = False  # TW_PREFILTER: CPU motion prefilter in front of the GPU (off = every frame to the GPU)
+    prefilter_settings: PrefilterSettings = field(default_factory=PrefilterSettings)
 
 
 def _footage_dir() -> Path:
@@ -75,6 +79,13 @@ def _url(c: dict, default_source: str) -> str:
     return str(_footage_dir() / c["file"])
 
 
+def _flag(v) -> bool | None:
+    """cameras.yaml `prefilter:` -> True/False, or None when absent (YAML reads a bare on/off as a bool)."""
+    if v is None or isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("on", "1", "true", "yes")
+
+
 def _selected(all_cams: list[Camera]) -> list[Camera]:
     """TW_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index."""
     if "CF_INSTANCE_INDEX" in os.environ and "TW_CAMERAS" not in os.environ:
@@ -96,7 +107,7 @@ def load() -> Settings:
             continue
         cams.append(Camera(c["id"], c["name"], c["mode"], url,
                            [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
-                            for z in c.get("zones", [])] or [FULL_FRAME]))
+                            for z in c.get("zones", [])] or [FULL_FRAME], _flag(c.get("prefilter"))))
     return Settings(
         cameras=_selected(cams),
         fps=float(os.environ.get("TW_FPS", "10")),
@@ -105,4 +116,6 @@ def load() -> Settings:
         jpeg_quality=int(os.environ.get("TW_JPEG_QUALITY", "80")),
         det_threshold=float(os.environ.get("TW_DET_THRESHOLD", "0.35")),
         site_tz=ZoneInfo(os.environ.get("TW_SITE_TZ", "America/New_York")),
+        prefilter=enabled_by_env(),
+        prefilter_settings=PrefilterSettings.from_env(),
     )

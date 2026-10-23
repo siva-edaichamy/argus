@@ -24,7 +24,10 @@ import av  # noqa: E402
 
 from tw_vision import worker as W  # noqa: E402
 from tw_vision.bus import Publisher  # noqa: E402
+from tw_vision import config  # noqa: E402
 from tw_vision.config import Camera  # noqa: E402
+from tw_vision.prefilter import MotionPrefilter, PrefilterSettings  # noqa: E402
+from tw_vision.zones import FULL_FRAME  # noqa: E402
 from tw_vision.detect import Detector  # noqa: E402
 
 
@@ -78,6 +81,7 @@ def main() -> None:
     ap.add_argument("--warmup", type=float, default=20)
     ap.add_argument("--window", type=float, default=40)
     ap.add_argument("--triton", default="127.0.0.1:8001")
+    ap.add_argument("--prefilter", action="store_true", help="CPU motion prefilter on (TW_PREFILTER_* tune it)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 
@@ -85,11 +89,16 @@ def main() -> None:
         W.frames = scaled_frames(a.scale)
     det = TimedDetector(a.triton)
     bus, tz = Publisher(None), ZoneInfo("America/New_York")
+    # each simulated camera gets the cameras.yaml zones of the camera its clip came from (cam1.mp4 -> cam1)
+    zones = {c.id: c.zones for c in config.load().cameras}
+    ps = PrefilterSettings.from_env()
     workers = []
     for i in range(a.cams):
         n = a.first + i
-        cam = Camera(f"sim{n:03d}", f"Sim {n}", "eo", a.clips[n % len(a.clips)])
-        workers.append(W.CameraWorker(cam, a.fps, bus, 80, det, tz))
+        clip = a.clips[n % len(a.clips)]
+        src = next((cid for cid in zones if Path(clip).stem.startswith(cid)), None)
+        cam = Camera(f"sim{n:03d}", f"Sim {n}", "eo", clip, zones[src] if src else [FULL_FRAME])
+        workers.append(W.CameraWorker(cam, a.fps, bus, 80, det, tz, MotionPrefilter(ps) if a.prefilter else None))
     for w in workers:  # real cameras aren't phase-locked; don't start them on the same frame
         threading.Timer(random.uniform(0, 2), w.start).start()
 
@@ -106,6 +115,8 @@ def main() -> None:
         "det_p50": pct(0.5), "det_p95": pct(0.95), "det_p99": pct(0.99),
         "det_errors": sum(w.det_errors for w in workers) - e0,
         "size": workers[0].size,
+        "skipped_pct": round(sum(w.prefilter.skipped for w in workers) * 100 /
+                             max(1, sum(w.prefilter.seen for w in workers)), 1) if a.prefilter else None,
     }), flush=True)
     sys.stdout.flush()
     import os
