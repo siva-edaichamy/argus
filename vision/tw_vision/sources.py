@@ -7,6 +7,7 @@ real time and loop forever; RTSP reconnects with backoff.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -18,6 +19,11 @@ log = logging.getLogger(__name__)
 Frame = tuple[datetime, np.ndarray]
 
 
+def safe(url: str) -> str:
+    """The URL with any user:password removed, for logs."""
+    return re.sub(r"//[^/@]+@", "//***@", url)
+
+
 def frames(url: str, fps: float) -> Iterator[Frame]:
     is_file = not url.startswith(("rtsp://", "rtsps://"))
     backoff = 1.0
@@ -26,13 +32,13 @@ def frames(url: str, fps: float) -> Iterator[Frame]:
             yield from _read(url, fps, paced=is_file)
             backoff = 1.0  # file reached EOF cleanly: loop
         except (av.FFmpegError, OSError) as e:
-            log.warning("source %s: %s; retry in %.0fs", url, e, backoff)
+            log.warning("source %s: %s; retry in %.0fs", safe(url), e, backoff)
             time.sleep(backoff)
             backoff = min(backoff * 2, 30)
 
 
 def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
-    opts = {"rtsp_transport": "tcp", "stimeout": "5000000"} if not paced else {}
+    opts = {"rtsp_transport": "tcp", "timeout": "5000000"} if not paced else {}  # FFmpeg 5+: `timeout`, in µs
     with av.open(url, options=opts, timeout=10) as c:
         stream = c.streams.video[0]
         stream.thread_type = "AUTO"

@@ -204,8 +204,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .layout.grid .queue, .layout.grid .strip, .layout.grid .spot, .layout.grid .stage-bar, .layout.grid .stage-head { display: none; }
 .layout.grid .wall { display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: 1fr 1fr; gap: 14px; container-type: normal; }
 .layout.grid .wall > .tile { position: relative; inset: auto; margin: 0; width: auto; aspect-ratio: auto; opacity: 1; transform: none; pointer-events: auto; }
-.layout.grid .wall > .tile:nth-child(-n+2) { grid-column: span 3; }
-.layout.grid .wall > .tile:nth-child(n+3) { grid-column: span 2; }
+.layout.grid .wall[data-n="5"] > .tile:nth-child(-n+2) { grid-column: span 3; }
+.layout.grid .wall[data-n="5"] > .tile:nth-child(n+3) { grid-column: span 2; }
+.layout.grid .wall[data-n="6"] > .tile, .layout.grid .wall[data-n="3"] > .tile { grid-column: span 2; }
+.layout.grid .wall[data-n="4"] > .tile, .layout.grid .wall[data-n="2"] > .tile { grid-column: span 3; }
+.layout.grid .wall[data-n="1"] > .tile { grid-column: span 6; grid-row: span 2; }
+.layout.grid .wall[data-n="7"], .layout.grid .wall[data-n="8"] { grid-template-columns: repeat(4, 1fr); }
 .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--glass-2); border: 1px solid var(--glass-line); margin-right: 4px; }
 .seg button { border: 0; background: none; padding: 5px 12px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--on-ground-2); }
 .seg button.on { background: var(--navy); color: var(--on-navy); }

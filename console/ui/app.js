@@ -141,6 +141,7 @@ function layoutTiles() {
   if (currentView === "grid") {
     for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.insertBefore(t, spot); }
     wall.classList.remove("multi", "no-active");
+    wall.dataset.n = S.cameras.length;
     return;
   }
   const active = S.cameras.filter(isActive), idle = S.cameras.filter((c) => !isActive(c));

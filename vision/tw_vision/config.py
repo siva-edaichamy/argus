@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +56,25 @@ def _rabbit_uri() -> str | None:
     return None
 
 
+def _resolve(value: str) -> str:
+    """`env:NAME` -> the value of NAME from .env / the environment. Camera URLs carry credentials,
+    so real ones live in .env and cameras.yaml only names the variable."""
+    if isinstance(value, str) and value.startswith("env:"):
+        name = value[4:]
+        if not os.environ.get(name):
+            raise KeyError(f"{name} is not set (add it to .env)")
+        return os.environ[name]
+    return value
+
+
+def _url(c: dict, default_source: str) -> str:
+    """Per camera: `source: rtsp|file` overrides TW_SOURCE, so a real camera can run beside the MEVA loops."""
+    source = c.get("source", default_source)
+    if source == "rtsp":
+        return _resolve(c["rtsp"])
+    return str(_footage_dir() / c["file"])
+
+
 def _selected(all_cams: list[Camera]) -> list[Camera]:
     """TW_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index."""
     if "CF_INSTANCE_INDEX" in os.environ and "TW_CAMERAS" not in os.environ:
@@ -67,12 +87,16 @@ def load() -> Settings:
     source = os.environ.get("TW_SOURCE", "rtsp" if "VCAP_APPLICATION" in os.environ else "file")
     raw = yaml.safe_load((Path(__file__).resolve().parents[1] / "cameras.yaml").read_text())
     default = Policy(dwell_s=float(os.environ.get("TW_DWELL_S", "1.0")))
-    cams = [
-        Camera(c["id"], c["name"], c["mode"], str(_footage_dir() / c["file"]) if source == "file" else c["rtsp"],
-               [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
-                for z in c.get("zones", [])] or [FULL_FRAME])
-        for c in raw["cameras"]
-    ]
+    cams = []
+    for c in raw["cameras"]:
+        try:
+            url = _url(c, source)
+        except KeyError as e:  # one misconfigured camera must not stop the others
+            logging.getLogger(__name__).error("%s skipped: %s", c["id"], e)
+            continue
+        cams.append(Camera(c["id"], c["name"], c["mode"], url,
+                           [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
+                            for z in c.get("zones", [])] or [FULL_FRAME]))
     return Settings(
         cameras=_selected(cams),
         fps=float(os.environ.get("TW_FPS", "10")),
