@@ -122,17 +122,22 @@ class ZoneStore:
               b=_j(before) if before is not None else None, af=_j(after) if after is not None else None)
 
     def seed(self, vision_cams: list[dict], actor: str = "system") -> bool:
-        """First run only: today's cameras.yaml zones become area zones on the 24/7 policy."""
+        """Policies on first run; then any camera with no stored zones (first run, or a camera added to
+        cameras.yaml later) gets its cameras.yaml zones as area zones on the 24/7 policy."""
+        seeded = False
         with self._lock, pool.tx() as c:
-            if c.run("SELECT count(*) FROM tw_silver.zone_policy")[0][0]:
-                return False
-            for p in SEED_POLICIES:
-                c.run("INSERT INTO tw_silver.zone_policy (policy_id, name, schedule, dwell_s, min_height_px, min_score, "
-                      "updated_at, updated_by) VALUES (:id, :n, :s::jsonb, :d, :h, :sc, now(), :u)",
-                      id=p["policy_id"], n=p["name"], s=_j(p["schedule"]), d=p["dwell_s"], h=p["min_height_px"],
-                      sc=p["min_score"], u=actor)
-                self._audit(c, "policy", p["policy_id"], "created", actor, None, p)
+            if not c.run("SELECT count(*) FROM tw_silver.zone_policy")[0][0]:
+                for p in SEED_POLICIES:
+                    c.run("INSERT INTO tw_silver.zone_policy (policy_id, name, schedule, dwell_s, min_height_px, min_score, "
+                          "updated_at, updated_by) VALUES (:id, :n, :s::jsonb, :d, :h, :sc, now(), :u)",
+                          id=p["policy_id"], n=p["name"], s=_j(p["schedule"]), d=p["dwell_s"], h=p["min_height_px"],
+                          sc=p["min_score"], u=actor)
+                    self._audit(c, "policy", p["policy_id"], "created", actor, None, p)
+                seeded = True
+            known = {r[0] for r in c.run("SELECT DISTINCT cam_id FROM tw_silver.zone")}
             for cam in vision_cams:
+                if cam["cam"] in known:
+                    continue
                 for z in cam.get("zones", []):
                     if z["id"] == "z-all":
                         continue
@@ -142,7 +147,8 @@ class ZoneStore:
                           "updated_at, updated_by) VALUES (:c, :z, :n, 'area', :p::jsonb, 1, 'p-perimeter', now(), :u)",
                           c=row["cam_id"], z=row["zone_id"], n=row["name"], p=_j(row["points"]), u=actor)
                     self._audit(c, "zone", f"{row['cam_id']}/{row['zone_id']}", "created", actor, None, row)
-        return True
+                    seeded = True
+        return seeded
 
     def save_zone(self, body: dict, actor: str, cam_id: str, zone_id: str | None = None) -> dict:
         kind = body.get("kind", "area")

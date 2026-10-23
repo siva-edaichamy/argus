@@ -129,7 +129,7 @@ class CameraWorker(threading.Thread):
 
     def run(self) -> None:
         next_health = 0.0
-        for captured_at, rgb in frames(self.cam.url, self.fps):
+        for captured_at, rgb in frames(self.cam.url, self.fps, self.cam.max_width):
             now = time.monotonic()
             self.size = (rgb.shape[1], rgb.shape[0])
             live: list[Track] = []

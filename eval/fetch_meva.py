@@ -20,6 +20,7 @@ import os
 import re
 import sys
 import urllib.request
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 
@@ -66,8 +67,21 @@ def pick_encoder() -> str:
     return "mpeg4"
 
 
-def transcode(sources: list[Path], out: Path, width: int, height: int, fps: int) -> None:
-    """Concatenate ``sources`` into one D1 loop at ``fps``, dropping frames to resample."""
+def clip_start(path: Path) -> float:
+    """Wall-clock start of a MEVA clip from its name (2018-03-07.17-00-05.17-05-05.<site>.<cam>...)."""
+    m = re.match(r"(\d{4}-\d\d-\d\d)\.(\d\d)-(\d\d)-(\d\d)\.(\d\d)-(\d\d)-(\d\d)", path.name)
+    return datetime.strptime(f"{m[1]} {m[2]}:{m[3]}:{m[4]}", "%Y-%m-%d %H:%M:%S").timestamp()
+
+
+def clip_end(path: Path) -> float:
+    m = re.match(r"(\d{4}-\d\d-\d\d)\.\d\d-\d\d-\d\d\.(\d\d)-(\d\d)-(\d\d)", path.name)
+    return datetime.strptime(f"{m[1]} {m[2]}:{m[3]}:{m[4]}", "%Y-%m-%d %H:%M:%S").timestamp()
+
+
+def transcode(sources: list[Path], out: Path, width: int, height: int, fps: int,
+              window: tuple[float, float] | None = None) -> None:
+    """Concatenate ``sources`` into one loop at ``fps``, dropping frames to resample. With ``window``
+    (wall-clock start, end) only frames inside it are kept, so cameras in a sync group start together."""
     import av
 
     encoder = pick_encoder()
@@ -76,14 +90,17 @@ def transcode(sources: list[Path], out: Path, width: int, height: int, fps: int)
     with av.open(str(tmp), "w") as dst:
         stream = dst.add_stream(encoder, rate=fps)
         stream.width, stream.height, stream.pix_fmt = width, height, "yuv420p"
-        stream.bit_rate = 1_500_000
+        stream.bit_rate = int(1_500_000 * max(1.0, width * height / (704 * 480)) ** 0.75)
         n_out = 0
         for src in sources:
+            t_src = clip_start(src)
             with av.open(str(src)) as inp:
                 vin = inp.streams.video[0]
                 in_fps = float(vin.average_rate or 30)
                 step, acc = in_fps / fps, 0.0
                 for frame in inp.decode(vin):
+                    if window and frame.time is not None and not window[0] <= t_src + frame.time < window[1]:
+                        continue
                     acc += 1
                     if acc < step:
                         continue
@@ -115,6 +132,7 @@ def main() -> int:
     videos = list_keys(bucket, f"{cfg['drop']}/{date}/{hour}/")
     notes = list_keys(bucket, f"{cfg['annotations_prefix']}/{date}/{hour}/")
 
+    plans = []
     for cam in cfg["cameras"]:
         clips = []
         for start in cfg["clip_starts"]:
@@ -126,11 +144,28 @@ def main() -> int:
             clips.append(download(bucket, key, raw / Path(key).name))
             for note in (k for k in notes if pat in k and f".{cam['meva']}." in k):
                 download(bucket, note, truth / Path(note).name)
-        if clips and not args.skip_transcode:
-            out = loops / f"{cam['cam']}.mp4"
-            if not out.exists():
-                tc = cfg["transcode"]
-                transcode(clips, out, tc["width"], tc["height"], tc["fps"])
+        if clips:
+            plans.append((cam, clips))
+
+    # Cameras in the same `sync` group (a handoff pair) are cut to the seconds they all cover, so the
+    # loops start on the same wall-clock instant and a person leaving one view arrives in the other on time.
+    windows: dict[str, tuple[float, float]] = {}
+    for cam, clips in plans:
+        if g := cam.get("sync"):
+            lo, hi = clip_start(clips[0]), clip_end(clips[-1])
+            w = windows.get(g, (lo, hi))
+            windows[g] = (max(w[0], lo), min(w[1], hi))
+    if args.skip_transcode:
+        return 0
+    tc = cfg["transcode"]
+    for cam, clips in plans:
+        out = loops / f"{cam['cam']}.mp4"
+        if not out.exists():
+            window = windows.get(cam.get("sync"))
+            if window:
+                log.info("%s: sync group %s, %s to %s", cam["cam"], cam["sync"],
+                         datetime.fromtimestamp(window[0]).time(), datetime.fromtimestamp(window[1]).time())
+            transcode(clips, out, cam.get("width", tc["width"]), cam.get("height", tc["height"]), tc["fps"], window)
     return 0
 
 

@@ -29,12 +29,12 @@ def safe(url: str) -> str:
     return re.sub(r"//[^/@]+@", "//***@", url)
 
 
-def frames(url: str, fps: float) -> Iterator[Frame]:
+def frames(url: str, fps: float, max_width: int | None = None) -> Iterator[Frame]:
     is_file = not url.startswith(("rtsp://", "rtsps://"))
     backoff = 1.0
     while True:
         try:
-            yield from _read(url, fps, paced=is_file)
+            yield from _read(url, fps, paced=is_file, max_width=max_width or MAX_WIDTH)
             backoff = 1.0  # file reached EOF cleanly: loop
         except (av.FFmpegError, OSError) as e:
             # FFmpeg repeats the full URL in its error text: mask both, or the camera password lands in the log
@@ -43,15 +43,15 @@ def frames(url: str, fps: float) -> Iterator[Frame]:
             backoff = min(backoff * 2, 10)  # a camera that blips should be back within seconds
 
 
-def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
+def _read(url: str, fps: float, paced: bool, max_width: int = MAX_WIDTH) -> Iterator[Frame]:
     opts = {"rtsp_transport": "tcp", "timeout": "5000000"} if not paced else {}  # FFmpeg 5+: `timeout`, in µs
     with av.open(url, options=opts, timeout=10) as c:
         stream = c.streams.video[0]
         stream.thread_type = "AUTO"
         period, next_due, t0 = 1.0 / fps, 0.0, time.monotonic()
         size = {}
-        if stream.width and stream.width > MAX_WIDTH:
-            size = {"width": MAX_WIDTH, "height": round(stream.height * MAX_WIDTH / stream.width / 2) * 2}
+        if stream.width and stream.width > max_width:
+            size = {"width": max_width, "height": round(stream.height * max_width / stream.width / 2) * 2}
         for frame in c.decode(stream):
             t = float(frame.time) if frame.time is not None else time.monotonic() - t0
             if t < next_due:

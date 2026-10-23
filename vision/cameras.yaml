@@ -51,6 +51,29 @@ cameras:
       - id: z1
         name: Open yard
         polygon: [[0.02, 0.60], [0.98, 0.60], [0.98, 1.0], [0.02, 1.0]]
+  # Handoff pair (M4): the bus lot and the bus station entrance. The views meet at the parked cars, and the
+  # two loops start on the same instant (eval/fetch_meva.py `sync`), so a person who leaves one arrives in
+  # the other on time. Kept at 1280 px so a person is big enough to describe (eval/reid_research.md).
+  - id: cam7
+    name: Bus lot
+    mode: eo
+    file: loops/cam7.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam7
+    max_width: 1280
+    zones:
+      - id: z1
+        name: Station forecourt
+        polygon: [[0.50, 0.43], [0.86, 0.40], [0.88, 0.53], [0.52, 0.56]]
+  - id: cam8
+    name: Bus station entrance
+    mode: eo
+    file: loops/cam8.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam8
+    max_width: 1280
+    zones:
+      - id: z1
+        name: Station entrance
+        polygon: [[0.30, 0.42], [0.80, 0.40], [0.82, 0.62], [0.34, 0.66]]
 
   # A real RTSP camera, e.g. the lab's 2K Wi-Fi bullet camera. Uncomment, put the URL in .env, then draw
   # its zones in the console (until then the whole picture is its zone). Park a PTZ camera on one preset:

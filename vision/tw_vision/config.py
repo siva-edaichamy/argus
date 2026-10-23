@@ -28,6 +28,7 @@ class Camera:
     url: str  # file path or rtsp:// URL
     zones: list[Zone] = field(default_factory=lambda: [FULL_FRAME])
     prefilter: bool | None = None  # per-camera override of TW_PREFILTER; None = follow the setting
+    max_width: int | None = None   # per-camera override of TW_MAX_WIDTH (a handoff camera keeps 1280)
 
 
 @dataclass(frozen=True)
@@ -107,7 +108,8 @@ def load() -> Settings:
             continue
         cams.append(Camera(c["id"], c["name"], c["mode"], url,
                            [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
-                            for z in c.get("zones", [])] or [FULL_FRAME], _flag(c.get("prefilter"))))
+                            for z in c.get("zones", [])] or [FULL_FRAME], _flag(c.get("prefilter")),
+                           int(c["max_width"]) if c.get("max_width") else None))
     return Settings(
         cameras=_selected(cams),
         fps=float(os.environ.get("TW_FPS", "10")),

@@ -40,12 +40,35 @@ function setView(v) {
   if (v === "console") loadSum();
   store.set("tw-view", v);
 }
-// Browsers allow ~6 connections per host: the wall's 5 MJPEG streams pause while the dashboard is up.
+// Live video: each tile pulls the newest frame in a loop, one request in flight, instead of holding an
+// MJPEG stream open. Browsers allow ~6 connections per host, so with 7+ cameras one stream would never
+// start. The wall pauses on the views that don't show it.
+const FRAME_MS = 100;
+const feeds = new WeakMap();
+let wallPaused = false;
+function feed(img, cam, always = false) {  // always: a pop-up or drill-down tile, which plays while the wall is paused
+  const f = feeds.get(img) || { on: false };
+  f.cam = cam; f.always = always; feeds.set(img, f);
+  if (f.on) return;
+  f.on = true;
+  const next = async () => {
+    if ((wallPaused && !f.always) || !img.isConnected) { f.on = false; return; }
+    const t0 = performance.now();
+    try {
+      const r = await fetch(`${VISION}/cams/${f.cam}/snapshot.jpg`, { cache: "no-store" });
+      if (r.ok) {
+        const old = img.src;
+        img.src = URL.createObjectURL(await r.blob());
+        if (old.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(old), 1000);
+      }
+    } catch {}
+    setTimeout(next, Math.max(0, FRAME_MS - (performance.now() - t0)));
+  };
+  next();
+}
 function pauseWall(paused) {
-  for (const [cam, t] of tiles) {
-    const img = $("img", t), src = `${VISION}/cams/${cam}/mjpeg`;
-    if (paused) img.removeAttribute("src"); else if (img.getAttribute("src") !== src) img.src = src;
-  }
+  wallPaused = paused;
+  if (!paused) for (const [cam, t] of tiles) feed($("img", t), cam);
 }
 $("#view-console").onclick = () => setView("console");
 $("#view-grid").onclick = () => setView("grid");
@@ -85,7 +108,8 @@ function makeTile(cam, big = false) {
   $(".cam-id", t).textContent = cam.cam.replace("cam", "CAM ");
   $(".cam-name", t).textContent = cam.name;
   const mode = $(".mode", t); mode.textContent = cam.mode.toUpperCase(); mode.classList.toggle("ir", cam.mode === "ir");
-  $("img", t).src = `${VISION}/cams/${cam.cam}/mjpeg`;
+  const img = $("img", t);
+  requestAnimationFrame(() => { if (big || !wallPaused) feed(img, cam.cam, big); });  // once the tile is on the page
   $("img", t).alt = `${cam.name} live`;
   $(".zones", t).innerHTML = zoneMarkup(cam.zones);
   t.dataset.zv = cam.zones_version;

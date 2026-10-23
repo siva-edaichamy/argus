@@ -49,7 +49,7 @@ class TimedDetector(Detector):
 def scaled_frames(width: int):
     """sources.frames for files, but FFmpeg scales while converting to RGB (one pass, no full-size copy)."""
 
-    def frames(url: str, fps: float):
+    def frames(url: str, fps: float, _max_width: int | None = None):
         while True:
             with av.open(url) as c:
                 s = c.streams.video[0]
