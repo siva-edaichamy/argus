@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 
 book = AlarmBook()
 VISION_URL = os.environ.get("TW_VISION_URL", "http://127.0.0.1:8090")
-cams = CameraStatus(VISION_URL)
+cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" highlight
 consumer: EventConsumer | None = None
 
 
@@ -90,11 +90,12 @@ async def stream() -> StreamingResponse:
     """Server-sent events: the full state (no images) whenever it changes, and a heartbeat every 2 s."""
 
     async def gen():
-        seen, beat = -1, 0.0
+        seen, beat = None, 0.0
         while True:
-            # camera fps/liveness change without an alarm event, so resend on the heartbeat too
-            if book.version != seen or beat >= 2.0:
-                seen, beat = book.version, 0.0
+            # resend on any alarm change, any change in who is in view, and a 2 s heartbeat (fps, liveness)
+            sig = (book.version, tuple((c.get("cam"), c.get("tracks"), c.get("state")) for c in cams.cams))
+            if sig != seen or beat >= 2.0:
+                seen, beat = sig, 0.0
                 yield f"data: {json.dumps(_state(), default=str)}\n\n"
             await asyncio.sleep(0.2)
             beat += 0.2

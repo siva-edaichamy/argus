@@ -13,12 +13,22 @@ let S = { cameras: [], alarms: [], occupied: {}, system: {} };
 let firstState = true;
 const known = new Set();     // alarm ids already announced
 const tiles = new Map();     // cam_id -> tile element
+const seenAt = {};           // cam_id -> {at, n}: last time anyone was in view
 let modalAlarm = null, modalCam = null;
 
 /* ---------- theme, sound, clock ---------- */
 const root = document.documentElement;
 root.dataset.theme = store.get("tw-theme", "dark");
 $("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("tw-theme", root.dataset.theme); };
+
+function setView(v) {
+  $(".layout").classList.toggle("split", v === "split");
+  $("#view-wall").classList.toggle("on", v !== "split"); $("#view-split").classList.toggle("on", v === "split");
+  store.set("tw-view", v);
+}
+$("#view-wall").onclick = () => setView("wall");
+$("#view-split").onclick = () => setView("split");
+setView(store.get("tw-view", "wall"));
 
 let soundOn = store.get("tw-sound", "1") === "1", audio = null;
 const soundBtn = $("#btn-sound");
@@ -37,6 +47,7 @@ function chime() {
 }
 
 setInterval(tickClock, 1000); tickClock();
+setInterval(() => { if (S.cameras.length) renderWall(); }, 500); // lets the in-view hold expire between pushes
 function tickClock() {
   const d = new Date();
   $("#clock-time").textContent = d.toLocaleTimeString([], { hour12: false });
@@ -77,6 +88,12 @@ function tileState(t, cam) {
   t.classList.toggle("lit", lit);
   t.classList.toggle("pending", !!open);
   t.classList.toggle("stale", cam.state !== "live");
+  // hold the highlight briefly: one missed detection frame shouldn't make the tile flicker
+  const n = cam.state === "live" ? cam.tracks || 0 : 0, hold = (seenAt[cam.cam] ||= { at: 0, n: 0 });
+  if (n > 0) { hold.at = Date.now(); hold.n = n; }
+  const seen = Date.now() - hold.at < 1500;
+  t.classList.toggle("seen", seen);
+  if (seen) $(".people span", t).textContent = `${hold.n} ${hold.n === 1 ? "person" : "people"} in view`;
   const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
   $(".banner-text", t).textContent = a ? `Person in zone · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside}` : ""}` : "Person in zone";
   $(".fps", t).textContent = cam.state === "live" ? `${cam.fps.toFixed(0)} fps` : cam.state;
