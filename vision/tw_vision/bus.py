@@ -5,6 +5,7 @@ Topology (declared idempotently):
     zone.<cam>    -> stream queue tw.zone-events   (replayable; SCDF and Greenplum read it)
     track.<cam>   -> stream queue tw.tracks        (one summary per person tracked, at track end)
     health.<cam>  -> classic queue tw.camera-health (latest-state, 1 min TTL)
+    config.zones  -> stream queue tw.config        (zone configuration from the console; read from "last")
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ def declare(ch) -> None:
     ch.queue_bind("tw.zone-events", EXCHANGE, "zone.#")
     ch.queue_declare("tw.tracks", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
     ch.queue_bind("tw.tracks", EXCHANGE, "track.#")
+    ch.queue_declare("tw.config", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
+    ch.queue_bind("tw.config", EXCHANGE, "config.#")
     ch.queue_declare("tw.camera-health", durable=True, arguments={"x-message-ttl": 60_000})
     ch.queue_bind("tw.camera-health", EXCHANGE, "health.#")
 
@@ -67,4 +70,34 @@ class Publisher:
                                      pika.BasicProperties(content_type="application/json", delivery_mode=2))
             except Exception as e:  # reconnect on any broker/network failure
                 log.warning("RabbitMQ: %s; reconnecting", e)
+                threading.Event().wait(3)
+
+
+class ConfigListener(threading.Thread):
+    """Zone configuration from the console. Starts at the stream's last chunk, so a restart picks up the
+    current zones without a database connection; every later message is applied as it arrives."""
+
+    def __init__(self, uri: str, on_config):
+        super().__init__(name="config", daemon=True)
+        self.uri, self.on_config = uri, on_config
+
+    def run(self) -> None:
+        while True:
+            try:
+                ch = pika.BlockingConnection(pika.URLParameters(self.uri)).channel()
+                declare(ch)
+                ch.basic_qos(prefetch_count=20)
+
+                def on(c, m, _p, body: bytes) -> None:
+                    c.basic_ack(m.delivery_tag)
+                    try:
+                        self.on_config(json.loads(body))
+                    except Exception as e:  # a bad config must never take the cameras down
+                        log.warning("ignoring zone config: %s", e)
+
+                ch.basic_consume("tw.config", on, arguments={"x-stream-offset": "last"})
+                log.info("listening for zone config on tw.config")
+                ch.start_consuming()
+            except Exception as e:
+                log.warning("config listener: %s; reconnecting", e)
                 threading.Event().wait(3)

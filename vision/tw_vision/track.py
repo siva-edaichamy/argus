@@ -26,6 +26,7 @@ class Track:
     first_seen: float = 0.0      # monotonic seconds
     last_seen: float = 0.0
     best_h: float = 0.0          # tallest box so far: drives the best crop for the VLM
+    best_score: float = 0.0      # highest detector score so far: a zone policy can require a minimum
     state: dict = field(default_factory=dict)  # zone bookkeeping lives here
 
     @property
@@ -69,6 +70,7 @@ class Tracker:
                 t.velocity = 0.5 * t.velocity + 0.5 * (b - (t.box - t.velocity))
                 t.box, t.score, t.hits, t.misses, t.last_seen = b, dets[di].score, t.hits + 1, 0, now
                 t.best_h = max(t.best_h, t.height)
+                t.best_score = max(t.best_score, t.score)
                 matched_t.add(ti); matched_d.add(di)
         for ti, t in enumerate(self.tracks):
             if ti not in matched_t:
@@ -78,7 +80,8 @@ class Tracker:
             if di not in matched_d:
                 b = boxes[di]
                 self.tracks.append(Track(f"{self.cam_id}-{self._run}-{next(self._seq):05d}", b, d.score,
-                                         first_seen=now, last_seen=now, best_h=float(b[3] - b[1])))
+                                         first_seen=now, last_seen=now, best_h=float(b[3] - b[1]),
+                                         best_score=d.score))
         ended = [t for t in self.tracks if t.misses > self.max_misses]
         self.tracks = [t for t in self.tracks if t.misses <= self.max_misses]
         live = [t for t in self.tracks if t.hits >= self.min_hits and t.misses == 0]

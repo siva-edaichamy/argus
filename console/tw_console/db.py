@@ -72,6 +72,18 @@ class Pool:
                 except Exception:
                     pass
 
+    @contextmanager
+    def tx(self) -> Iterator[pg8000.native.Connection]:
+        """One transaction: a change and its audit row land together or not at all."""
+        with self.conn() as c:
+            c.run("START TRANSACTION")
+            try:
+                yield c
+            except BaseException:
+                c.run("ROLLBACK")
+                raise
+            c.run("COMMIT")
+
     def rows(self, sql: str, **params) -> list[dict]:
         with self.conn() as c:
             data = c.run(sql, **params)

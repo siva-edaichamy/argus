@@ -25,6 +25,7 @@ from . import dash
 from .agent import Agent
 from .alarms import AlarmBook
 from .db import pool
+from .zones import Invalid, ZoneStore
 from .feeds import CameraStatus, EventConsumer, Publisher
 
 REPO = Path(__file__).resolve().parents[2]
@@ -50,6 +51,24 @@ def _rabbit_uri() -> str | None:
     return None
 
 
+zone_store = ZoneStore(lambda cfg: publisher and publisher.publish("config.zones", cfg))
+ACTOR = "operator@console"  # no sign-in in the demo; the audit trail records this
+
+
+def _zones_boot() -> None:
+    """Seed zones from tw-vision's current ones on first run, then publish the stored config so tw-vision
+    runs what Greenplum holds (also after a console restart)."""
+    while not cams.cams:
+        threading.Event().wait(1)
+    try:
+        if zone_store.seed(cams.cams):
+            log.info("seeded zones from tw-vision")
+        cfg = zone_store.publish()
+        log.info("published zone config v%s", cfg["version"])
+    except Exception as e:
+        log.warning("zone boot failed: %s", e)
+
+
 def _expiry() -> None:
     while True:
         threading.Event().wait(5)
@@ -68,6 +87,8 @@ async def lifespan(_: FastAPI):
     else:
         log.warning("no RabbitMQ configured: the queue will stay empty")
     threading.Thread(target=_expiry, name="expiry", daemon=True).start()
+    if pool.configured:
+        threading.Thread(target=_zones_boot, name="zones-boot", daemon=True).start()
     yield
 
 
@@ -182,6 +203,58 @@ def ask(body: dict = Body(...)) -> dict:
     except OSError as e:  # model endpoint down or slow
         log.warning("ask failed: %s", e)
         raise HTTPException(502, "the language model did not answer")
+
+
+def _zone_call(fn, *a):
+    _gp()
+    try:
+        return fn(*a)
+    except Invalid as e:
+        raise HTTPException(400, str(e))
+    except KeyError:
+        raise HTTPException(404, "not found")
+
+
+@app.get("/api/zones")
+def zones_all() -> dict:
+    _gp()
+    applied = {c["cam"]: c.get("zones_version") for c in cams.cams}
+    return {"version": zone_store.version(), "applied": applied, "zones": zone_store.zones(),
+            "policies": zone_store.policies(), "audit": zone_store.audit(25)}
+
+
+@app.post("/api/zones/{cam_id}")
+def zone_create(cam_id: str, body: dict = Body(...)) -> dict:
+    if cam_id not in {c["cam"] for c in cams.cams}:
+        raise HTTPException(404, "unknown camera")
+    return _zone_call(zone_store.save_zone, body, ACTOR, cam_id)
+
+
+@app.put("/api/zones/{cam_id}/{zone_id}")
+def zone_update(cam_id: str, zone_id: str, body: dict = Body(...)) -> dict:
+    return _zone_call(zone_store.save_zone, body, ACTOR, cam_id, zone_id)
+
+
+@app.delete("/api/zones/{cam_id}/{zone_id}")
+def zone_retire(cam_id: str, zone_id: str) -> dict:
+    _zone_call(zone_store.retire_zone, cam_id, zone_id, ACTOR)
+    return {"retired": f"{cam_id}/{zone_id}"}
+
+
+@app.post("/api/policies")
+def policy_create(body: dict = Body(...)) -> dict:
+    return _zone_call(zone_store.save_policy, body, ACTOR)
+
+
+@app.put("/api/policies/{policy_id}")
+def policy_update(policy_id: str, body: dict = Body(...)) -> dict:
+    return _zone_call(zone_store.save_policy, body, ACTOR, policy_id)
+
+
+@app.post("/api/policies/{policy_id}/apply")
+def policy_apply(policy_id: str, body: dict = Body(...)) -> dict:
+    n = _zone_call(zone_store.apply_policy, policy_id, list(body.get("cam_ids") or []), ACTOR)
+    return {"zones_changed": n}
 
 
 @app.get("/")

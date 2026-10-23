@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -18,7 +18,8 @@ from .config import Camera
 from .detect import Detector
 from .sources import frames
 from .track import Track, Tracker
-from .zones import ended, gate
+from .detect import Detection
+from .zones import Zone, ended, excluded, gate
 
 log = logging.getLogger(__name__)
 HEALTH_EVERY_S = 5.0
@@ -40,10 +41,13 @@ def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
 
 class CameraWorker(threading.Thread):
     def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int,
-                 detector: Detector | None, dwell_s: float):
+                 detector: Detector | None, site_tz: tzinfo):
         super().__init__(name=cam.id, daemon=True)
         self.cam, self.fps, self.bus, self.q = cam, fps, bus, jpeg_quality
-        self.detector, self.dwell_s = detector, dwell_s
+        self.detector, self.site_tz = detector, site_tz
+        self.zones: list[Zone] = list(cam.zones)  # replaced whole when the console publishes new zones
+        self.zones_version: int | str = "cameras.yaml"
+        self._retired: list[Zone] = []           # zones removed while someone was alarmed in them
         self.tracker = Tracker(cam.id)
         self.jpeg: bytes | None = None
         self.frame_seq = 0
@@ -69,7 +73,7 @@ class CameraWorker(threading.Thread):
             "fps": round(self.measured_fps, 1), "frame_seq": self.frame_seq, "size": self.size,
             "last_frame_at": self.last_frame_at, "detector": self.detector is not None,
             "det_ms": round(self.det_ms, 1), "det_errors": self.det_errors, "tracks": len(self.live_tracks),
-            "zones": [{"id": z.zone_id, "name": z.name, "polygon": z.polygon} for z in self.cam.zones],
+            "zones": [z.view() for z in self.zones], "zones_version": self.zones_version,
         }
 
     def _event(self, kind: str, t: Track, zone, captured_at: datetime, rgb: np.ndarray | None) -> dict:
@@ -77,6 +81,7 @@ class CameraWorker(threading.Thread):
         ev = {
             "event_id": str(uuid.uuid4()), "event_type": kind, "cam_id": self.cam.id, "cam_name": self.cam.name,
             "mode": self.cam.mode, "track_id": t.track_id, "zone_id": zone.zone_id, "zone_name": zone.name,
+            "zone_kind": zone.kind, "zone_version": zone.version, "policy_id": zone.policy.policy_id,
             "observed_at": captured_at, "published_at": datetime.now(UTC), "frame_seq": self.frame_seq,
             "box": [round(float(t.box[0]) / w, 4), round(float(t.box[1]) / h, 4),
                     round(float(t.box[2]) / w, 4), round(float(t.box[3]) / h, 4)],
@@ -94,9 +99,20 @@ class CameraWorker(threading.Thread):
         return {
             "track_id": t.track_id, "cam_id": self.cam.id, "cam_name": self.cam.name, "mode": self.cam.mode,
             "first_seen": at(t.first_seen), "last_seen": at(t.last_seen), "max_box_h_px": round(t.best_h, 1),
-            "hits": t.hits, "zones": [z.zone_id for z in self.cam.zones if t.state.get(z.zone_id, {}).get("ever")],
+            "hits": t.hits, "zones": [z for z, st in t.state.items() if st.get("ever")],
             "published_at": now_utc,
         }
+
+    def apply_zones(self, zones: list[Zone], version: int | str) -> None:
+        """New zones from the console. Alarms open in a zone that disappears are closed on the next frame."""
+        keep = {z.zone_id for z in zones}
+        self._retired = [z for z in self.zones if z.zone_id not in keep]
+        self.zones, self.zones_version = zones, version
+        log.info("%s: zones v%s applied (%d zones)", self.cam.id, version, len(zones))
+
+    def _keep(self, d: Detection, zones: list[Zone]) -> bool:
+        w, h = self.size
+        return not excluded(zones, (d.x0 + d.x1) / 2 / w, min(d.y1 / h, 0.999))
 
     def _draw(self, rgb: np.ndarray, tracks: list[Track]) -> Image.Image:
         img = Image.fromarray(rgb)
@@ -119,14 +135,22 @@ class CameraWorker(threading.Thread):
                     t0 = time.perf_counter()
                     dets = self.detector(rgb)
                     self.det_ms = 0.8 * self.det_ms + 0.2 * (time.perf_counter() - t0) * 1000
+                    zones, local = self.zones, captured_at.astimezone(self.site_tz)
+                    dets = [d for d in dets if self._keep(d, zones)]  # exclusion zones: never tracked
                     live, gone = self.tracker.update(dets, now)
+                    if self._retired:
+                        for t in self.tracker.tracks:
+                            for kind, zone in ended(t, self._retired):
+                                t.state[zone.zone_id]["alarmed"] = False
+                                self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
+                        self._retired = []
                     for t in live:
                         if t.height >= t.best_h - 0.5:  # this frame is the tallest view so far
                             self.best_crops[t.track_id] = crop_jpeg(rgb, t.box)
-                        for kind, zone in gate(t, self.cam.zones, self.size, now, self.dwell_s):
+                        for kind, zone in gate(t, zones, self.size, now, local):
                             self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, rgb))
                     for t in gone:
-                        for kind, zone in ended(t, self.cam.zones):
+                        for kind, zone in ended(t, zones):
                             self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
                         self.bus.publish(f"track.{self.cam.id}", self._track_summary(t))
                         self.best_crops.pop(t.track_id, None)

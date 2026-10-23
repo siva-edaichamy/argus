@@ -25,12 +25,14 @@ let currentView = "console";
 function setView(v) {
   v = { wall: "console", split: "grid" }[v] || v;  // names before 2026-10-23
   currentView = v;
-  const dashOn = v === "dash";
-  $(".layout").hidden = dashOn;
+  const dashOn = v === "dash", zedOn = v === "zones";
+  $(".layout").hidden = dashOn || zedOn;
   $("#dash").hidden = !dashOn;
+  $("#zed").hidden = !zedOn;
   $(".layout").classList.toggle("grid", v === "grid");
-  for (const k of ["console", "grid", "dash"]) $(`#view-${k}`).classList.toggle("on", v === k);
-  pauseWall(dashOn);
+  for (const k of ["console", "grid", "dash", "zones"]) $(`#view-${k}`).classList.toggle("on", v === k);
+  pauseWall(dashOn || zedOn);
+  if (zedOn && window.zedShow) window.zedShow();
   if (S.cameras.length) layoutTiles();
   if (dashOn && window.dashShow) window.dashShow();
   if (v === "console") loadSum();
@@ -45,6 +47,7 @@ function pauseWall(paused) {
 }
 $("#view-console").onclick = () => setView("console");
 $("#view-grid").onclick = () => setView("grid");
+$("#view-zones").onclick = () => setView("zones");
 $("#view-dash").onclick = () => setView("dash");
 
 let soundOn = store.get("tw-sound", "1") === "1", audio = null;
@@ -81,15 +84,32 @@ function makeTile(cam, big = false) {
   const mode = $(".mode", t); mode.textContent = cam.mode.toUpperCase(); mode.classList.toggle("ir", cam.mode === "ir");
   $("img", t).src = `${VISION}/cams/${cam.cam}/mjpeg`;
   $("img", t).alt = `${cam.name} live`;
-  const svg = $(".zones", t);
-  for (const z of cam.zones || []) {
-    if (z.id === "z-all") continue;
-    const p = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
-    p.setAttribute("points", z.polygon.map(([x, y]) => `${x},${y}`).join(" "));
-    svg.appendChild(p);
-  }
+  $(".zones", t).innerHTML = zoneMarkup(cam.zones);
+  t.dataset.zv = cam.zones_version;
   if (!big) t.onclick = () => openModal({ cam: cam.cam });
   return t;
+}
+
+/* Zone overlays, shared by every view. Area = gold dashed polygon, exclusion = grey dotted,
+   tripwire = solid line with an arrow pointing to the protected side. Coordinates are normalised. */
+const ASPECT = 704 / 480;
+function wireArrow([[x1, y1], [x2, y2]], dir) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = (x2 - x1) * ASPECT, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1, nx = (dy / len) * dir, ny = (-dx / len) * dir;  // on-screen left of p1->p2
+  const L = 0.07, tx = mx + (nx * L) / ASPECT, ty = my + ny * L, hx = (nx * 0.025) / ASPECT, hy = ny * 0.025;
+  const px = (-ny * 0.022) / ASPECT, py = nx * 0.022;
+  return `M${mx},${my}L${tx},${ty}M${tx - hx + px},${ty - hy + py}L${tx},${ty}L${tx - hx - px},${ty - hy - py}`;
+}
+function zoneMarkup(zones, opts = {}) {
+  return (zones || []).filter((z) => (z.id || z.zone_id) !== "z-all").map((z) => {
+    const id = z.id || z.zone_id, pts = z.points || z.polygon, kind = z.kind || "area";
+    const cls = `${kind}${opts.sel === id ? " sel" : ""}${z.enabled === false ? " off" : ""}`;
+    if (kind === "tripwire" && pts.length === 2) {
+      return `<g class="wire ${cls}" data-zone="${id}"><line x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/>
+        <line class="hit" x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/><path class="arrow" d="${wireArrow(pts, z.direction || 1)}"/></g>`;
+    }
+    return `<polygon class="${cls}" data-zone="${id}" points="${pts.map(([x, y]) => `${x},${y}`).join(" ")}"/>`;
+  }).join("");
 }
 
 function buildWall() {
@@ -220,6 +240,7 @@ function tileState(t, cam) {
   t.classList.toggle("lit", lit);
   t.classList.toggle("pending", !!open);
   t.classList.toggle("stale", cam.state !== "live");
+  if (t.dataset.zv !== String(cam.zones_version)) { $(".zones", t).innerHTML = zoneMarkup(cam.zones); t.dataset.zv = cam.zones_version; }
   // hold the highlight briefly: one missed detection frame shouldn't make the tile flicker
   const n = cam.state === "live" ? cam.tracks || 0 : 0, hold = (seenAt[cam.cam] ||= { at: 0, n: 0 });
   if (n > 0) { hold.at = Date.now(); hold.n = n; }

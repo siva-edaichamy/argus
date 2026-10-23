@@ -48,6 +48,7 @@
       <button id="view-console" role="tab">Console</button>
       <button id="view-grid" role="tab">Grid</button>
       <button id="view-dash" role="tab">Dashboard</button>
+      <button id="view-zones" role="tab">Zones</button>
     </div>
     <button class="icon-btn" id="btn-sound" title="Alert sound">
       <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
@@ -105,6 +106,32 @@
   <div id="dash-body"></div>
 </section>
 
+<section class="zed" id="zed" hidden aria-label="Zone editor">
+  <aside class="zed-cams" id="zed-cams"></aside>
+  <div class="zed-main">
+    <div class="zed-tools" id="zed-tools">
+      <button data-mode="select" class="on" title="Select and drag points">Select</button>
+      <button data-mode="area" title="Click points; click the first point (or press Enter) to close">+ Area</button>
+      <button data-mode="tripwire" title="Two clicks; the arrow points to the protected side">+ Tripwire</button>
+      <button data-mode="exclusion" title="An area that never alarms (trees, public sidewalk)">+ Exclusion</button>
+      <span class="zed-hint" id="zed-hint">Select a zone, or add one.</span>
+    </div>
+    <div class="zed-stage" id="zed-stage">
+      <div class="zed-frame" id="zed-frame">
+        <img id="zed-img" alt="">
+        <svg class="zones edit" id="zed-svg" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+        <div class="zed-handles" id="zed-handles"></div>
+      </div>
+    </div>
+    <div class="zed-status" id="zed-status"></div>
+  </div>
+  <div class="zed-side">
+    <div class="panel" id="zed-form"></div>
+    <div class="panel" id="zed-policies"></div>
+    <div class="panel" id="zed-audit"></div>
+  </div>
+</section>
+
 <button class="ask-fab" id="ask-open" title="Ask about the camera feeds">
   <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg><span>Ask</span>
 </button>
@@ -158,5 +185,6 @@
 
 <script src="app.js"></script>
 <script src="dash.js"></script>
+<script src="zones.js"></script>
 </body>
 </html>

@@ -20,7 +20,8 @@ STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match tw-vis
 def declare(ch) -> None:
     """Every stream the console touches. Idempotent; arguments match tw_vision.bus."""
     ch.exchange_declare(EXCHANGE, "topic", durable=True)
-    for q, key in (("tw.zone-events", "zone.#"), ("tw.tracks", "track.#"), ("tw.alarm-events", "alarm.#")):
+    for q, key in (("tw.zone-events", "zone.#"), ("tw.tracks", "track.#"), ("tw.alarm-events", "alarm.#"),
+                     ("tw.config", "config.#")):
         ch.queue_declare(q, durable=True, arguments=STREAM_ARGS)
         ch.queue_bind(q, EXCHANGE, key)
 

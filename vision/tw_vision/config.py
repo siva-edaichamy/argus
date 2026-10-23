@@ -10,7 +10,9 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
-from .zones import FULL_FRAME, Zone
+from zoneinfo import ZoneInfo
+
+from .zones import FULL_FRAME, Policy, Zone
 
 REPO = Path(__file__).resolve().parents[2]
 load_dotenv(REPO / ".env")
@@ -32,8 +34,8 @@ class Settings:
     rabbit_uri: str | None
     triton_url: str | None
     jpeg_quality: int
-    dwell_s: float
     det_threshold: float
+    site_tz: ZoneInfo  # zone schedules ("after hours") are evaluated in the site's local time
 
 
 def _footage_dir() -> Path:
@@ -64,9 +66,11 @@ def _selected(all_cams: list[Camera]) -> list[Camera]:
 def load() -> Settings:
     source = os.environ.get("TW_SOURCE", "rtsp" if "VCAP_APPLICATION" in os.environ else "file")
     raw = yaml.safe_load((Path(__file__).resolve().parents[1] / "cameras.yaml").read_text())
+    default = Policy(dwell_s=float(os.environ.get("TW_DWELL_S", "1.0")))
     cams = [
         Camera(c["id"], c["name"], c["mode"], str(_footage_dir() / c["file"]) if source == "file" else c["rtsp"],
-               [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]]) for z in c.get("zones", [])] or [FULL_FRAME])
+               [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
+                for z in c.get("zones", [])] or [FULL_FRAME])
         for c in raw["cameras"]
     ]
     return Settings(
@@ -75,6 +79,6 @@ def load() -> Settings:
         rabbit_uri=_rabbit_uri(),
         triton_url=os.environ.get("TRITON_URL"),
         jpeg_quality=int(os.environ.get("TW_JPEG_QUALITY", "80")),
-        dwell_s=float(os.environ.get("TW_DWELL_S", "1.0")),
         det_threshold=float(os.environ.get("TW_DET_THRESHOLD", "0.35")),
+        site_tz=ZoneInfo(os.environ.get("TW_SITE_TZ", "America/New_York")),
     )

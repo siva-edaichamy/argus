@@ -15,9 +15,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
 from . import config
-from .bus import Publisher
+from .bus import ConfigListener, Publisher
 from .detect import Detector
 from .worker import CameraWorker
+from .zones import Policy, Zone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 workers: dict[str, CameraWorker] = {}
@@ -32,10 +33,28 @@ async def lifespan(_: FastAPI):
         detector = Detector(s.triton_url, threshold=s.det_threshold)
         logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, detector.ready())
     for cam in s.cameras:
-        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.dwell_s)
+        w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz)
         workers[cam.id] = w
         w.start()
+    if s.rabbit_uri:
+        ConfigListener(s.rabbit_uri, apply_config).start()
     yield
+
+
+def apply_config(msg: dict) -> None:
+    """{"version": n, "cameras": {cam_id: [zone, ...]}} from the console; enabled zones only, policies resolved."""
+    for cam_id, zones in msg.get("cameras", {}).items():
+        if (w := workers.get(cam_id)) is None:
+            continue
+        built = []
+        for z in zones:
+            p = z.get("policy") or {}
+            built.append(Zone(z["zone_id"], z["name"], [tuple(pt) for pt in z["points"]], kind=z["kind"],
+                              direction=int(z.get("direction", 1)), version=int(z.get("version", 1)),
+                              policy=Policy(p.get("policy_id", "none"), p.get("name", ""),
+                                            p.get("schedule") or {"mode": "always"}, float(p.get("dwell_s", 1.0)),
+                                            float(p.get("min_height_px", 0)), float(p.get("min_score", 0)))))
+        w.apply_zones(built, msg.get("version", "?"))
 
 
 app = FastAPI(title="tw-vision", lifespan=lifespan)

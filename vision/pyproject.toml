@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
     "pyyaml>=6",
+    "tzdata>=2024.1",  # IANA zones for zoneinfo on Windows
     "python-dotenv>=1",
     "tritonclient[grpc]>=2.50",
 ]

@@ -84,8 +84,7 @@ function sparkline(series, minutes) {
 }
 
 function zonesSvg(cam) {
-  return `<svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none">${(cam.zones || []).filter((z) => z.id !== "z-all")
-    .map((z) => `<polygon points="${z.polygon.map(([x, y]) => `${x},${y}`).join(" ")}"/>`).join("")}</svg>`;
+  return `<svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none">${zoneMarkup(cam.zones)}</svg>`;
 }
 
 function kpi(label, value, note, cls = "") {
