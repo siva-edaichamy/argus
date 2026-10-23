@@ -102,14 +102,17 @@ function buildWall() {
 }
 
 /* ---------- console layout: standby (left) / active carousel (middle) ----------
-   A camera is active while someone is in view, held 8 s after the last detection so it doesn't bounce
+   A camera is active while someone is in a protected zone, held 8 s after they leave so it doesn't bounce
    between panes. Each camera has exactly one tile (one MJPEG stream) that moves between panes. */
 const ACTIVE_HOLD_MS = 8000, ROTATE_MS = 8000, STEP_MS = 5000;
 const stage = { cam: null, since: 0, pinUntil: 0, lit: new Set(), key: "" };
 
+// Active = someone inside a protected zone (user, 2026-10-23), held 8 s after they leave.
+// People merely in view keep the blue highlight but stay on Standby.
+const zoneAt = {};
 function isActive(c) {
-  const hold = seenAt[c.cam];
-  return !!S.occupied[c.cam] || (c.state === "live" && !!hold && Date.now() - hold.at < ACTIVE_HOLD_MS);
+  if (S.occupied[c.cam]) zoneAt[c.cam] = Date.now();
+  return Date.now() - (zoneAt[c.cam] || 0) < ACTIVE_HOLD_MS;
 }
 
 function layoutTiles() {
@@ -123,8 +126,8 @@ function layoutTiles() {
   const active = S.cameras.filter(isActive), idle = S.cameras.filter((c) => !isActive(c));
   for (const c of active) { const t = tiles.get(c.cam); if (t.parentNode !== wall) wall.insertBefore(t, spot); }
   for (const c of idle) { const t = tiles.get(c.cam); if (t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); } }
-  $("#strip-sub").textContent = idle.length ? `${idle.length} camera${idle.length > 1 ? "s" : ""} · no detections` : "all cameras active";
-  if (!idle.length && !reel.querySelector(".strip-empty")) reel.appendChild(h("div", "strip-empty", "Every camera is seeing activity."));
+  $("#strip-sub").textContent = idle.length ? `${idle.length} camera${idle.length > 1 ? "s" : ""} · zones clear` : "all cameras in alarm";
+  if (!idle.length && !reel.querySelector(".strip-empty")) reel.appendChild(h("div", "strip-empty", "Every camera has someone in a protected zone."));
   if (idle.length) reel.querySelector(".strip-empty")?.remove();
   runStage(active);
 }
@@ -150,7 +153,7 @@ function runStage(active) {
     front = new Set(stage.cam ? [stage.cam] : []);
   }
   for (const id of ids) tiles.get(id).classList.toggle("front", front.has(id));
-  $("#stage-sub").textContent = !ids.length ? "nobody in view" : multi ? `${lit.length} cameras in alarm` :
+  $("#stage-sub").textContent = !ids.length ? "no one in a protected zone" : multi ? `${lit.length} cameras in alarm` :
     `${ids.length} camera${ids.length > 1 ? "s" : ""}${ids.length > 1 && !lit.length ? " · rotating every 8 s" : ""}`;
   // carousel chips: rebuilt only when the set or the front camera changes, so the progress bar runs smoothly
   const key = ids.join() + "|" + [...front].join() + "|" + lit.join() + "|" + stage.since;
