@@ -10,12 +10,12 @@ srt: false
 moq: false
 authInternalUsers:
   - user: argus
-    pass: CHANGE_ME          # must match the password in CAM6_RTSP_URL (.env)
+    pass: CHANGE_ME          # must match the password in CAM8_RTSP_URL (.env)
     ips: []
     permissions:
       - action: publish
-        path: cam6
+        path: cam8
       - action: read
-        path: cam6
+        path: cam8
 paths:
-  cam6:
+  cam8:

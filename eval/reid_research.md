@@ -36,6 +36,6 @@ Researched 2026-10-23. The question: can MEVA show a real camera-to-camera walk-
 
 ## Options for the demo cameras (user decision)
 
-- **A.** Add G341 and G506 as two extra cameras just for the handoff scene. Keep the five as they are; cam6 stays for the real RTSP camera.
+- **A.** Add G341 and G506 as two extra cameras just for the handoff scene. Keep the five as they are; cam6 stays for the real RTSP camera. (Renamed 2026-10-23: the pair is now cam6/cam7, and the RTSP slot is cam8.)
 - **B.** Replace cam5's thermal G476 with its colour twin G341, and add G506. This loses the night/IR scene.
 - **C.** Use cam1 → cam2 (G336 → G436) as "seen by two cameras at once". Weaker: overlapping views, small far-off people.

@@ -1,6 +1,6 @@
 # Perimeter cameras. The five MEVA loops (CC-BY-4.0) play from `file` in dev and from `rtsp` (tw-cams) on CF.
 # A real camera sets `source: rtsp` (overriding TW_SOURCE for that camera only) and names an .env variable
-# for its URL, because RTSP URLs carry the camera's password:  rtsp: env:CAM6_RTSP_URL
+# for its URL, because RTSP URLs carry the camera's password:  rtsp: env:CAM8_RTSP_URL
 # Zones are polygons in normalised [0,1] image coordinates (x right, y down); a person alarms when
 # their feet are inside for TW_DWELL_S. Placed from observed foot traffic (2026-10-22) so each zone
 # is quiet most of the loop and crossed now and then.
@@ -54,21 +54,21 @@ cameras:
   # Handoff pair (M4): the bus lot and the bus station entrance. The views meet at the parked cars, and the
   # two loops start on the same instant (eval/fetch_meva.py `sync`), so a person who leaves one arrives in
   # the other on time. Kept at 1280 px so a person is big enough to describe (eval/reid_research.md).
-  - id: cam7
+  - id: cam6
     name: Bus lot
     mode: eo
-    file: loops/cam7.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam7
+    file: loops/cam6.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam6
     max_width: 1280
     zones:
       - id: z1
         name: Station forecourt
         polygon: [[0.50, 0.43], [0.86, 0.40], [0.88, 0.53], [0.52, 0.56]]
-  - id: cam8
+  - id: cam7
     name: Bus station entrance
     mode: eo
-    file: loops/cam8.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam8
+    file: loops/cam7.mp4
+    rtsp: rtsp://tw-cams.apps.internal:8554/cam7
     max_width: 1280
     zones:
       - id: z1
@@ -78,8 +78,8 @@ cameras:
   # A real RTSP camera, e.g. the lab's 2K Wi-Fi bullet camera. Uncomment, put the URL in .env, then draw
   # its zones in the console (until then the whole picture is its zone). Park a PTZ camera on one preset:
   # zones are drawn in picture coordinates and move with the view.
-  # - id: cam6
+  # - id: cam8
   #   name: Lab camera
   #   mode: eo
   #   source: rtsp
-  #   rtsp: env:CAM6_RTSP_URL
+  #   rtsp: env:CAM8_RTSP_URL

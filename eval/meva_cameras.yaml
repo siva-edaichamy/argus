@@ -19,6 +19,6 @@ cameras:
   - {cam: cam5, meva: G476, site: bus,      mode: ir}
   # Handoff pair (M4): the bus lot and the bus station entrance share the most people in MEVID and their
   # views meet at the parked cars (eval/reid_research.md). 720p so a person is big enough to describe;
-  # `sync` cuts both to the seconds they share so the loops start on the same instant. cam6 = real RTSP camera.
-  - {cam: cam7, meva: G341, site: hospital, mode: eo, width: 1280, height: 720, sync: bus-handoff}
-  - {cam: cam8, meva: G506, site: bus,      mode: eo, width: 1280, height: 720, sync: bus-handoff}
+  # `sync` cuts both to the seconds they share so the loops start on the same instant. cam8 = real RTSP camera.
+  - {cam: cam6, meva: G341, site: hospital, mode: eo, width: 1280, height: 720, sync: bus-handoff}
+  - {cam: cam7, meva: G506, site: bus,      mode: eo, width: 1280, height: 720, sync: bus-handoff}
