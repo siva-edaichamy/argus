@@ -15,11 +15,23 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 | Llama 3.2 Vision 11B (Meta) | description fallback | US | Llama 3.2 Community Licence (non-OSI) | Ollama | legal review |
 | **Excluded:** Qwen, InternVL, YOLOX/Megvii, Ultralytics YOLO | — | PRC / AGPL | — | — | never |
 
+## Re-ID models evaluated (2026-10-23, `eval/reid_results.md`)
+
+Evaluation only: none of these is in the runtime path yet. Files and SHA-256 sums are in `%LOCALAPPDATA%/terriwatch/models/reid/*/SHA256SUMS`.
+
+| Model | Maker / origin | Code licence | Weights | Source | Status |
+|---|---|---|---|---|---|
+| OSNet-AIN x1.0, MSMT17 | QMUL, UK | MIT (deep-person-reid) | trained on MSMT17 (**research-only dataset**): flag for legal review | torchreid model zoo (Google Drive) | **best on MEVID**; candidate |
+| OSNet x1.0, Market-1501 | QMUL, UK | MIT | trained on Market-1501 (research-only) | torchreid model zoo | evaluated |
+| ReIdentificationNet ResNet-50, deployable_v1.2 | NVIDIA, US | — | NVIDIA Model EULA, **accepted by the user for evaluation, 2026-10-23**; card says "ready for commercial use" | NGC `nvidia/tao/reidentificationnet` | evaluated |
+| ReIdentificationNet Transformer Swin-Tiny / Swin-Base, deployable_v1.0 | NVIDIA, US | — | NVIDIA Model EULA (accepted for evaluation, 2026-10-23) | NGC `nvidia/tao/reidentificationnet_transformer` | evaluated |
+
 ## Data
 
 | Dataset | Use | Licence | Attribution |
 |---|---|---|---|
 | MEVA, `s3://mevadata-public-01` | simulated cameras + ground truth | CC-BY-4.0 ([licence](http://mevadata.org/resources/MEVA-data-license.txt)) | "MEVA dataset by Kitware Inc. and IARPA", shown in the console's alarm panel footer |
+| MEVID annotations + test crops (Kitware) | re-ID evaluation only, kept in `%LOCALAPPDATA%` | **not stated**: confirm with Kitware before shipping anything derived from it | Davila et al., WACV 2023 |
 
 ## Runtime components
 
