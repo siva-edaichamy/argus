@@ -20,6 +20,7 @@ from .sources import frames
 from .track import Track, Tracker
 from .detect import Detection
 from .prefilter import MotionPrefilter
+from .reid import EARLY_AT, CropBook, Fingerprinter
 from .zones import Zone, ended, excluded, gate
 
 log = logging.getLogger(__name__)
@@ -42,11 +43,14 @@ def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
 
 class CameraWorker(threading.Thread):
     def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int,
-                 detector: Detector | None, site_tz: tzinfo, prefilter: MotionPrefilter | None = None):
+                 detector: Detector | None, site_tz: tzinfo, prefilter: MotionPrefilter | None = None,
+                 reid: Fingerprinter | None = None):
         super().__init__(name=cam.id, daemon=True)
         self.cam, self.fps, self.bus, self.q = cam, fps, bus, jpeg_quality
         self.detector, self.site_tz = detector, site_tz
         self.prefilter = prefilter  # None: every frame goes to the detector
+        self.reid = reid if cam.links else None  # only cameras a person can walk between are fingerprinted
+        self.crops = CropBook()
         self.zones: list[Zone] = list(cam.zones)  # replaced whole when the console publishes new zones
         self.zones_version: int | str = "cameras.yaml"
         self._retired: list[Zone] = []           # zones removed while someone was alarmed in them
@@ -77,6 +81,7 @@ class CameraWorker(threading.Thread):
             "det_ms": round(self.det_ms, 1), "det_errors": self.det_errors, "tracks": len(self.live_tracks),
             "zones": [z.view() for z in self.zones], "zones_version": self.zones_version,
             "prefilter": self.prefilter.view() if self.prefilter else {"on": False},
+            "links": [l.to for l in self.cam.links], "reid": self.reid is not None,
         }
 
     def _event(self, kind: str, t: Track, zone, captured_at: datetime, rgb: np.ndarray | None) -> dict:
@@ -105,6 +110,20 @@ class CameraWorker(threading.Thread):
             "hits": t.hits, "zones": [z for z, st in t.state.items() if st.get("ever")],
             "published_at": now_utc,
         }
+
+    def _fingerprint(self, t: Track, kind: str) -> None:
+        """Queue a fingerprint request: early (still in view) or final (track ended). No identity in it."""
+        crops = self.crops.crops(t.track_id) if kind == "early" else self.crops.pop(t.track_id)
+        if not crops:
+            return
+        s = self._track_summary(t)
+        msg = {"track_id": t.track_id, "cam_id": self.cam.id, "cam_name": self.cam.name, "kind": kind,
+               "first_seen": s["first_seen"], "last_seen": s["last_seen"], "ended": kind == "final",
+               "links": [{"to": l.to, "min_s": l.min_s, "max_s": l.max_s} for l in self.cam.links],
+               "published_at": s["published_at"]}
+        if crop := self.best_crops.get(t.track_id):  # for the security officer's timeline; expires with it
+            msg["crop_jpeg_b64"] = base64.b64encode(crop).decode()
+        self.reid.submit(msg, crops)
 
     def apply_zones(self, zones: list[Zone], version: int | str) -> None:
         """New zones from the console. Alarms open in a zone that disappears are closed on the next frame."""
@@ -151,14 +170,24 @@ class CameraWorker(threading.Thread):
                                 self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
                         self._retired = []
                     for t in live:
-                        if t.height >= t.best_h - 0.5:  # this frame is the tallest view so far
+                        # the tallest view so far; or the first confirmed view, since best_h also counts the
+                        # frames before confirmation and the track would otherwise have no crop yet
+                        if t.height >= t.best_h - 0.5 or t.track_id not in self.best_crops:
                             self.best_crops[t.track_id] = crop_jpeg(rgb, t.box)
+                        if self.reid:
+                            others = [o.box for o in live if o is not t]
+                            n = self.crops.offer(t.track_id, t.box, others, rgb, now)
+                            if n >= EARLY_AT and not self.crops.tracks[t.track_id].early_sent:
+                                self.crops.tracks[t.track_id].early_sent = True
+                                self._fingerprint(t, "early")
                         for kind, zone in gate(t, zones, self.size, now, local):
                             self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, rgb))
                     for t in gone:
                         for kind, zone in ended(t, zones):
                             self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
                         self.bus.publish(f"track.{self.cam.id}", self._track_summary(t))
+                        if self.reid:
+                            self._fingerprint(t, "final")  # reads best_crops, so before the pop
                         self.best_crops.pop(t.track_id, None)
                 except Exception as e:  # Triton down: keep the wall live, report it in health
                     self.det_errors += 1

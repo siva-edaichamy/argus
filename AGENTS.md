@@ -20,21 +20,24 @@ The person at the console is a **security officer** in all text people read. Sto
 
 Argus watches perimeter cameras and raises an alarm **only when a person is in a protected zone**. It describes the person and can follow them across cameras. **It never identifies anyone.** Everything runs on site on open-weight models, with no internet at runtime.
 
-It is a Broadcom/Tanzu demo for a US Federal agency to highlite the art of possible with AI solutions from Broadcom.
+It is a Broadcom/Tanzu demo for a US Federal agency to highlight the art of the possible with AI solutions from Broadcom.
 
 ### Demo story
 
 1. **Quiet perimeter.** Seven live cameras, zones drawn. Movement outside zones (wind, cars, people on the road) raises nothing.
 2. **Intrusion.** A person enters a zone. Within about a second the camera lights red and an alarm card appears with a crop, the zone and the time.
 3. **Night.** The thermal camera (cam5) works the same way. Colour is never guessed in IR.
-4. **Handoff** (next to build). Someone leaves the bus lot (cam6) and arrives at the station entrance (cam7). It stays one incident on the timeline.
+4. **Handoff.** Someone leaves the bus lot (cam6) and arrives at the station entrance (cam7). The alarm shows "possibly seen next on Bus station entrance" with the other camera's crop, and an alarm the person raises there joins the same incident.
 5. **The security officer acts.** Acknowledge, then clear. Every step lands in the audit trail.
 6. **Ask.** "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
 7. **Stack view.** The architecture on one page, with live numbers.
 
 ## Non-negotiables
 
-- **No identification.** No face recognition, no stored face crops, no watchlist, no identity store. Cross-camera linking uses appearance fingerprints plus camera layout and walking time. Fingerprints expire when the incident closes.
+- **No identification.** No face recognition, no stored face crops, no watchlist, no identity store. Cross-camera linking uses appearance fingerprints plus camera layout and walking time.
+  - Fingerprints travel only on the transient `ag.reid` queue and live only in the follower's memory. They never go on a stream or into Greenplum.
+  - They are dropped when the walking window passes, or at once when the alarm is cleared.
+  - A link is a *possible* match, and the UI words it that way.
 - **No network at runtime.** No CDN, Google Fonts, telemetry or model download on first run. Vendor everything and checksum the weights. No cloud AI service is ever in the path.
 - **Licences.** Apache-2.0, MIT or BSD only.
   - **No AGPL**, so no `ultralytics` YOLO, and no GPL in shipped code.
@@ -82,7 +85,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | Greenplum 7.7, database `terriwatch` | external, user-provided | live |
 | SCDF `jdbc-sink` | — | `ag_console.devsink` stands in. It reads the same streams and writes the same tables |
 | Ask model (Gemma 4 26B) | Ollama host (`AG_LLM_BASE_URL`) | live. Target: the GenAI `ai-models` binding |
-| GemFire, Tanzu Data Lake | — | not built. GemFire waits on the tile; alarms live in the console's memory plus Greenplum |
+| GemFire, Tanzu Data Lake | — | not built. GemFire waits on the tile; alarms and the fingerprint gallery live in the console's memory, the record in Greenplum |
 | Foundation API and apps (`*.sys` / `*.apps` DNS) | — | **not resolvable from the workstation**, so no `cf push` and no SCDF yet |
 
 ## Components
@@ -94,7 +97,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | `console/ag_console/` | **ag-console**: FastAPI on 8095. SSE `/api/stream`, alarms, `/api/dash/*`, `/api/ask`, `/api/zones` and `/api/policies`, `/api/stack`. `devsink.py` is the SCDF stand-in |
 | `console/ui/` | Vanilla JS, no build step. `app.js` (wall and alarms), `dash.js` (dashboard and Ask), `zones.js` (editor), `stack.js` (architecture). Fonts vendored |
 | `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent |
-| `inference/` | Triton model configs and export tools. Weights live in `%LOCALAPPDATA%\argus\models` |
+| `inference/` | Triton model configs (`rfdetr`, `osnet_ain`) and export tools. Weights live in `%LOCALAPPDATA%\argus\models` |
 | `deploy/local/` | Triton in WSL, MediaMTX RTSP test, `rtsp_publish.py` (loops a file into RTSP) |
 | `deploy/cf/` | Foundation service creation (run only with the user's OK) |
 | `eval/` | MEVA fetch, load tests, prefilter check, re-ID research and bake-off |
@@ -142,6 +145,13 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 - IDs are `<cam>-<run>-<seq>`.
 - The tallest view is kept as the best crop.
 
+**Following across cameras** (`reid.py` in ag-vision, `follow.py` in the console). Only cameras named in `cameras.yaml` `links` take part (cam6 ↔ cam7, walking window −10 s to +60 s; negative means the views overlap).
+- While a person is tracked, the worker keeps up to 8 tight crops from the camera's own picture. Crops are taken at least 0.4 s apart, from people at least `AG_REID_MIN_H` (48) px tall, and not while another person covers the crop. Whole bodies are preferred.
+- A fingerprint goes out **early** (3 crops, so an arrival can be linked while still in view) and **final** (track end). OSNet-AIN on Triton embeds the crops: 8 crops of 256×128 uint8, padded, one shape. The mean of the unit vectors is published on `reid.<cam>`, one background thread for all cameras.
+- The console's follower compares an arrival only with people who left a linked camera inside the window. It links the best candidate when similarity ≥ `AG_REID_THRESHOLD` (0.65) and beats the runner-up by `AG_REID_MARGIN` (0.10). Each person links at most once each way.
+- A link adds a trail step to the alarm the person was in, and to the arrival's alarm (now or when they enter a zone later), which then takes the same `incident_id`. It is recorded on `ag.handoffs`, without fingerprint or crop.
+- `AG_REID=off` turns fingerprints off. Alarms never wait on following.
+
 **Zones** (`zones.py`). Coordinates are normalised [0,1]; the test point is the person's feet (bottom-centre).
 - **area**: alarm after `dwell_s` inside.
 - **tripwire**: two points with a direction; alarm on an inward crossing that cuts the segment.
@@ -164,10 +174,11 @@ The zone editor is the source of truth:
 | `ag.tracks` | `track.<cam>` | a summary per track when it ends |
 | `ag.alarm-events` | `alarm.#` | raised / updated / acknowledged / cleared |
 | `ag.config` | `config.#` | the zone config. ag-vision reads from offset `last` |
+| `ag.handoffs` | `handoff.<cam>` | one record per cross-camera link (no fingerprint, no crop), from the console |
 
-`ag.camera-health` is a classic queue with a TTL.
+`ag.camera-health` is a classic queue with a TTL. `ag.reid` (`reid.<cam>`) is a classic, non-durable queue with transient messages, a 2-minute TTL and a 2,000-message cap. It carries the fingerprints, and the console consumes them as they arrive.
 
-**Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor.
+**Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor; a handoff is recorded as `followed`. An alarm carries an `incident_id` (its own id unless a handoff linked it) and a trail of handoff steps, with the other camera's crop until the alarm is cleared.
 
 **Console views.**
 - **Console**, three panes:
@@ -194,7 +205,7 @@ The zone editor is the source of truth:
 
 - **Schemas:**
   - `ag_bronze`: `zone_event`, `camera_health`;
-  - `ag_silver`: `track`, `alarm`, `alarm_audit`, `zone`, `zone_policy`, `zone_audit`;
+  - `ag_silver`: `track`, `alarm` (with `incident_id`), `alarm_audit`, `handoff`, `zone`, `zone_policy`, `zone_audit`;
   - `ag_gold`: views such as `zone_entry`, `alarm_response` and `fa_hourly`.
 - **Roles:** `tw_owner` for DDL, `tw_app` for the apps.
 - Fact tables are AO + zstd, `DISTRIBUTED BY` a key that is inside every PK. `INSERT … ON CONFLICT` works.
@@ -207,7 +218,7 @@ The zone editor is the source of truth:
 |---|---|---|---|
 | Find people | RF-DETR Medium (ONNX, preprocessing in the graph), Triton, TensorRT FP16, 2 copies | Roboflow, US / Apache-2.0 | live |
 | Ask | Gemma 4 26B | Google, US / Gemma terms (flagged) | live |
-| Follow across cameras | **OSNet-AIN x1.0 (MSMT17)**, chosen by the bake-off | QMUL, UK / MIT code, research-only weights (flagged) | next to build |
+| Follow across cameras | **OSNet-AIN x1.0 (MSMT17)**, chosen by the bake-off; preprocessing and L2 in the graph, Triton `osnet_ain` (CUDA, no TensorRT) | QMUL, UK / MIT code, research-only weights (flagged) | live on cam6 ↔ cam7 |
 | Describe clothing | Gemma 4 26B vision, via the GenAI proxy | Google, US | planned |
 
 Rejected or excluded:
@@ -230,6 +241,8 @@ Rejected or excluded:
   - NVIDIA ReID 20–27.
 
   No model is enough alone, so camera-layout and walking-time limits are required. Choose models on the customer's own footage.
+- **Handoff rule** (`eval/handoff_results.md`), calibrated on MEVID: with 5 candidates in the window, 0.65 / 0.10 links the right person 39.7% of the time and a wrong one 2.7%; when the person isn't among them, 10.2% still get a wrong link.
+- **Handoff on cam6 ↔ cam7**, offline over the 10-minute loops: 45 links. By eye from one crop each, 23 look right, 8 wrong and 14 can't be told. Precision and recall are `MEASURE` until crossings are hand-labelled.
 
 ## Running it (dev)
 
@@ -253,14 +266,19 @@ cd console && $VENV/console/Scripts/python -m uvicorn ag_console.app:app --host 
 python vision/tools/tail_events.py [--from first] [--cam cam2]   # read-only stream tail
 python eval/load/run_load.py --cams 10 25 50 --fps 5             # stop the live ag-vision first
 python eval/load/prefilter_check.py
+cd vision && $VENV/vision/Scripts/python ../eval/handoff_check.py          # handoff path offline; needs Triton, not ag-vision
 ```
 
-Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`.
+Re-ID model, once: `$VENV/reid/Scripts/python inference/tools/add_reid_preprocess.py <osnet_ain_x1_0_msmt17.onnx> %LOCALAPPDATA%/argus/models/osnet_ain/model.onnx`, then rerun `run_triton.sh`. The threshold calibration is `eval/reid_threshold.py`.
+
+Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`.
 
 ## Gotchas (each one cost real time)
 
 - **WSL stops its VM when no session is open**, and Triton goes with it. Keep `wsl -d Ubuntu -- sleep infinity` running.
 - **After the Triton container is replaced, Windows → WSL forwarding of port 8001 can go stale**: HTTP on 8000 answers, gRPC on 8001 connects but never replies. `wsl --shutdown`, then start the keep-alive again; Docker and `ag-triton` come back on their own.
+- **Triton exits if any model fails to load**, detection included. `run_triton.sh` passes `--exit-on-error=false`, so a broken re-ID model leaves detection running. Check `curl -X POST localhost:8000/v2/repository/index`.
+- **An idle gRPC channel with keepalive pings gets GOAWAY `too_many_pings`** from Triton (harmless, it reconnects). The start-up warm-up channel is closed after use, and the re-ID channel pings only while a call is open.
 - **A new frame size makes TensorRT rebuild** while calls queue. That's why everything goes to Triton at 576×576 and warms up first.
 - **gRPC shares one TCP connection per address across a process** unless `grpc.use_local_subchannel_pool` is set. A "rebuilt" channel otherwise reuses the stuck connection. Test with a fresh process, which gets a fresh connection.
 - **Browsers allow about 6 connections per host.** Long-lived streams (MJPEG) starve the 7th tile. Pull frames instead.
@@ -288,14 +306,11 @@ Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=
 - dashboard, Ask and Stack views;
 - devsink to Greenplum;
 - CPU prefilter;
-- load and re-ID evaluations.
+- following across cameras on cam6 ↔ cam7, with incidents, trails and the handoff record;
+- load, re-ID and handoff evaluations.
 
 **Next:**
-1. **Cross-camera following (M4)** on cam6 → cam7:
-   - an OSNet-AIN fingerprint from the full-resolution best crop at track end;
-   - matching gated by the camera map and walking time;
-   - one incident across cameras on the console timeline;
-   - a fingerprint store that expires with the incident (GemFire when the tile lands, in memory until then).
+1. Following, next steps: hand-label crossings on cam6 ↔ cam7 to measure handoff precision and recall; let the security officer confirm or reject a possible match; the gallery in GemFire when the tile lands.
 2. The real camera on cam8 when it arrives.
 3. The VLM description card (Gemma vision, once per track), IR luminance hedging.
 4. FA/h and recall against MEVA ground truth, in Greenplum.

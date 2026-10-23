@@ -24,9 +24,10 @@ for m in "$REPO_DIR"/inference/triton/*/; do
   fi
 done
 
+# --exit-on-error=false: a model that fails to load (say, a bad re-ID config) must not take detection down.
 docker rm -f ag-triton >/dev/null 2>&1 || true
 docker run -d --name ag-triton --gpus all --restart unless-stopped \
   -p 127.0.0.1:8000:8000 -p 127.0.0.1:8001:8001 -p 127.0.0.1:8002:8002 \
   -v "$MODELS":/models "$IMAGE" \
-  tritonserver --model-repository=/models --log-verbose=0
+  tritonserver --model-repository=/models --log-verbose=0 --exit-on-error=false
 echo "ag-triton starting; first load builds TensorRT engines (minutes). Watch: docker logs -f ag-triton"

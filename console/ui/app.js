@@ -309,7 +309,7 @@ function setChip(sel, ok, val) {
 function renderSpot() {
   const spot = $("#spot"); if (!spot) return;
   const a = S.alarms.find((x) => x.occupied && x.state !== "CLEARED") || S.alarms.find((x) => x.state === "NEW");
-  const key = a ? `${a.alarm_id}:${a.score}:${a.inside}:${a.state}` : `calm:${S.alarms.length}`;
+  const key = a ? `${a.alarm_id}:${a.score}:${a.inside}:${a.state}:${(a.trail || []).length}` : `calm:${S.alarms.length}`;
   if (spot.dataset.key === key && !a) return;
   spot.dataset.key = key;
   if (!a) {
@@ -335,12 +335,39 @@ function renderSpot() {
         <div class="muted">${esc(a.zones.join(", "))}</div>
         <div class="muted">${fmtTime(a.raised_at)} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
         <div class="muted">${a.mode === "ir" ? "Thermal: colour unavailable" : "Description pending"}</div>
+        ${trailLine(a)}
         <div style="margin-top:auto;display:flex;gap:8px">
           ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
           <button class="btn" data-open="${a.alarm_id}">View</button>
         </div>
       </div>
     </div>`;
+}
+
+/* ---------- following across cameras ---------- */
+// A handoff is a *possible* match from appearance plus camera layout and walking time, never an identity.
+function stepText(st) {
+  const other = esc(st.dir === "next" ? st.to_cam_name : st.from_cam_name);
+  if (st.walk_s < 0) return `Also in view on ${other}`;
+  const s = Math.round(st.walk_s);
+  return st.dir === "next" ? `Possibly seen next on ${other}, ${s} s later` : `Possibly arrived from ${other}, ${s} s walk`;
+}
+function trailLine(a) {  // the card shows the latest two steps; the detail view shows them all
+  const t = a.trail || [], last = t.slice(-2);
+  return (t.length > 2 ? `<div class="meta trail">+ ${t.length - 2} earlier camera link${t.length > 3 ? "s" : ""}</div>` : "") +
+    last.map((st) => `<div class="meta trail">${st.dir === "next" ? "→" : "←"} ${stepText(st)}</div>`).join("");
+}
+function trailFull(a) {
+  if (!(a.trail || []).length) return "";
+  const linked = S.alarms.filter((x) => x.incident_id === a.incident_id && x.alarm_id !== a.alarm_id);
+  return `<div class="trail-box"><div class="k">Followed across cameras${linked.length ? ` · incident ${esc(a.incident_id)}` : ""}</div>
+    ${a.trail.map((st) => `<div class="step">
+      <img src="/api/alarms/${a.alarm_id}/trail/${st.handoff_id}.jpg" alt="the other camera's view" onerror="this.style.visibility='hidden'">
+      <div><div>${stepText(st)}</div>
+        <div class="muted">${fmtTime(st.dir === "next" ? st.arrived_at : st.left_at)} · appearance match ${st.similarity.toFixed(2)}</div>
+        ${st.alarm_id && st.alarm_id !== a.alarm_id ? `<button class="btn ghost" data-open="${st.alarm_id}">Open that alarm</button>` : ""}</div>
+    </div>`).join("")}
+    <p class="hedge">A possible match from clothing and build, camera layout and walking time. Confirm on the video.</p></div>`;
 }
 
 /* ---------- alarm queue ---------- */
@@ -354,6 +381,7 @@ function card(a) {
       <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.cam_name)}</div>
       <div class="meta">${esc(a.zones.join(", "))} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
       <div class="mono">${fmtTime(a.raised_at)} · ${a.occupied ? "in zone " + since(a.raised_at) : "latency " + a.latency_s.toFixed(2) + " s"}</div>
+      ${trailLine(a)}
       <div class="acts">
         ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
         ${a.state !== "CLEARED" ? `<button class="btn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
@@ -451,6 +479,7 @@ function renderModal() {
       ["Raised", fmtTime(a.raised_at)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["People", a.people],
       ["In zone now", a.inside], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
+    ${trailFull(a)}
     <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Appearance description is added by the description step (not yet enabled)."} The system describes; it never identifies.</p>
     <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
     <div class="acts">

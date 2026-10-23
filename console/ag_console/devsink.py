@@ -5,6 +5,7 @@
     ag.zone-events  -> ag_bronze.zone_event   (append; crop images are not stored)
     ag.tracks       -> ag_silver.track        (upsert by track_id)
     ag.alarm-events -> ag_silver.alarm        (upsert by alarm_id) + ag_silver.alarm_audit (append)
+    ag.handoffs     -> ag_silver.handoff      (insert once per handoff_id; no fingerprints exist on this stream)
 
 Used while the foundation's SCDF server is unreachable from the workstation; `stream/argus.stream`
 holds the SCDF definitions that replace it. Resumes from what Greenplum already holds (stream offset =
@@ -108,6 +109,29 @@ class Tracks(Target):
                   "max_box_h_px = excluded.max_box_h_px, zones = excluded.zones", **params)
 
 
+class Handoffs(Target):
+    COLS = ["handoff_id", "from_track", "from_cam", "to_track", "to_cam", "left_at", "arrived_at", "walk_s",
+            "similarity", "runner_up", "candidates", "linked_at"]
+
+    def __init__(self):
+        super().__init__("ag.handoffs", "SELECT max(linked_at) AS ts FROM ag_silver.handoff",
+                         "SELECT handoff_id AS id FROM ag_silver.handoff WHERE linked_at >= :since")
+
+    def add(self, h: dict) -> None:
+        if h["handoff_id"] in self.seen:
+            return
+        self.seen.add(h["handoff_id"])
+        self.buf.append({c: h.get(c) for c in self.COLS})
+
+    def flush(self) -> None:
+        ts = {c: "timestamptz" for c in ("left_at", "arrived_at", "linked_at")}
+        vals, params = _values(self.buf, self.COLS, ts | {"walk_s": "real", "similarity": "real",
+                                                          "runner_up": "real", "candidates": "int"})
+        with pool.conn() as c:
+            c.run(f"INSERT INTO ag_silver.handoff ({', '.join(self.COLS)}) VALUES {vals} "
+                  "ON CONFLICT (handoff_id) DO NOTHING", **params)
+
+
 class AlarmEvents(Target):
     def __init__(self):
         super().__init__("ag.alarm-events", "SELECT max(at) AS ts FROM ag_silver.alarm_audit",
@@ -123,7 +147,8 @@ class AlarmEvents(Target):
                          "cam_name": a.get("cam_name"), "zone_id": (a.get("zone_ids") or [None])[0],
                          "zones": a.get("zones") or [], "people": a.get("people"), "score": a.get("score"),
                          "state": a["state"], "raised_at": a["raised_at"], "published_at": a.get("published_at"),
-                         "acked_at": a.get("acked_at"), "acked_by": a.get("acked_by"), "cleared_at": a.get("cleared_at")})
+                         "acked_at": a.get("acked_at"), "acked_by": a.get("acked_by"), "cleared_at": a.get("cleared_at"),
+                         "incident_id": a.get("incident_id") or a["alarm_id"]})
         if rec["action"] != "updated":  # the audit trail records decisions, not head-count changes
             self.audit.append({"audit_id": rec["audit_id"], "alarm_id": a["alarm_id"], "action": rec["action"],
                                "actor": rec["actor"], "at": rec["at"], "detail": json.dumps(a)})
@@ -132,7 +157,7 @@ class AlarmEvents(Target):
         if self.buf:
             rows = list({r["alarm_id"]: r for r in self.buf}.values())
             cols = ["alarm_id", "track_id", "cam_id", "cam_name", "zone_id", "zones", "people", "score", "state",
-                    "raised_at", "published_at", "acked_at", "acked_by", "cleared_at"]
+                    "raised_at", "published_at", "acked_at", "acked_by", "cleared_at", "incident_id"]
             ts = {c: "timestamptz" for c in ("raised_at", "published_at", "acked_at", "cleared_at")}
             vals, params = _values(rows, cols, ts | {"zones": "text[]", "people": "int", "score": "real"})
             upd = ", ".join(f"{c} = excluded.{c}" for c in cols[3:])
@@ -150,7 +175,7 @@ class AlarmEvents(Target):
 
 def run() -> None:
     uri = os.environ["AG_RABBIT_URI"]
-    targets = [ZoneEvents(), Tracks(), AlarmEvents()]
+    targets = [ZoneEvents(), Tracks(), AlarmEvents(), Handoffs()]
     while True:
         try:
             conn = pika.BlockingConnection(pika.URLParameters(uri))

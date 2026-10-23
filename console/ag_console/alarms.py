@@ -6,6 +6,10 @@ store. Until then it runs in the console process and lives in memory (lost on re
 Lifecycle: NEW (raised on the first `enter`) -> ACKNOWLEDGED -> CLEARED, both operator actions.
 A camera is "occupied" while any of its alarm's people are still inside a zone. Clearing closes the
 alarm; the next `enter` on that camera raises a new one.
+
+Incidents: when the follower links a person who left one camera to an arrival on a linked camera
+(follow.py), the alarm they were in gains a trail step ("possibly seen next on ..."), and an alarm the
+arrival raises joins the same incident. Clearing an alarm tells the follower to forget its people.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+LINKS_KEEP = 500  # handoffs remembered for arrivals that enter a zone later
 TRACK_TTL_S = 300  # an `exit` lost in transit (e.g. ag-vision restart) must not keep a camera lit forever
 
 
@@ -46,6 +51,9 @@ class Alarm:
     acked_by: str | None = None
     cleared_at: str | None = None
     audit: list[dict] = field(default_factory=list)
+    incident_id: str = ""        # shared by alarms the follower linked; defaults to the alarm's own id
+    trail: list[dict] = field(default_factory=list)              # handoff steps, oldest first
+    trail_crops: dict[str, bytes] = field(default_factory=dict)  # handoff_id -> the other camera's crop
 
     @property
     def occupied(self) -> bool:
@@ -59,14 +67,18 @@ class Alarm:
             "zones": list(self.zones.values()), "occupied": self.occupied, "inside": len(self.inside),
             "people": len(self.seen), "last_activity": self.last_activity.isoformat() if self.last_activity else None,
             "score": round(self.score, 2), "box_h_px": self.box_h_px, "has_crop": self.crop is not None,
-            "audit": self.audit,
+            "audit": self.audit, "incident_id": self.incident_id or self.alarm_id, "trail": self.trail,
         }
 
 
 class AlarmBook:
-    def __init__(self, keep: int = 100, on_change: Callable[[str, dict], None] | None = None):
-        """on_change(action, record) fires for raised / updated / acknowledged / cleared (for the record)."""
+    def __init__(self, keep: int = 100, on_change: Callable[[str, dict], None] | None = None,
+                 on_close: Callable[[set[str]], None] | None = None):
+        """on_change(action, record) fires for raised / updated / followed / acknowledged / cleared (for the
+        record); on_close(track_ids) fires when an alarm is cleared."""
         self._on_change = on_change or (lambda *_: None)
+        self._on_close = on_close or (lambda _: None)
+        self._links: dict[str, object] = {}  # to_track -> Handoff, for arrivals not yet in an alarm
         self._lock = threading.Lock()
         self._alarms: dict[str, Alarm] = {}
         self._open: dict[str, str] = {}  # cam_id -> alarm_id (not yet cleared)
@@ -85,7 +97,7 @@ class AlarmBook:
             "audit_id": str(uuid.uuid4()), "action": action, "actor": by, "at": datetime.now(UTC).isoformat(),
             "alarm": {**v, "published_at": a.received_at.isoformat(), "zone_ids": list(a.zones),
                       "first_track": a.first_track, "acked_at": a.acked_at, "acked_by": a.acked_by,
-                      "cleared_at": a.cleared_at},
+                      "cleared_at": a.cleared_at, "incident_id": a.incident_id or a.alarm_id},
         })
 
     def on_event(self, ev: dict) -> None:
@@ -114,11 +126,61 @@ class AlarmBook:
                 a.seen.add(track)
                 if raised or joined:
                     self._emit("raised" if raised else "updated", a)
+                    if (h := self._links.get(track)) is not None:  # this arrival was linked before entering
+                        self._apply(h)
                 self._bump()
             elif ev["event_type"] == "exit" and a is not None and track in a.inside:
                 del a.inside[track]
                 a.last_activity = now
                 self._bump()
+
+    def _holding(self, track: str) -> Alarm | None:
+        """The open alarm this person is part of, if any."""
+        for aid in self._open.values():
+            if track in self._alarms[aid].seen:
+                return self._alarms[aid]
+        return None
+
+    def follow(self, h) -> None:
+        """A handoff from the follower (follow.Handoff)."""
+        with self._lock:
+            self._links[h.to_track] = h
+            while len(self._links) > LINKS_KEEP:
+                del self._links[next(iter(self._links))]
+            self._apply(h)
+            self._bump()
+
+    def _apply(self, h) -> None:
+        """Put a handoff on the alarms it touches. Idempotent: each alarm records each handoff once."""
+        frm, to = self._holding(h.from_track), self._holding(h.to_track)
+        step = {"handoff_id": h.handoff_id, "from_cam": h.from_cam, "from_cam_name": h.from_cam_name,
+                "to_cam": h.to_cam, "to_cam_name": h.to_cam_name, "left_at": h.left_at.isoformat(),
+                "arrived_at": h.arrived_at.isoformat(), "walk_s": round(h.walk_s, 1),
+                "similarity": round(h.similarity, 2)}
+        now = datetime.now(UTC).isoformat()
+        if frm is not None and all(s["handoff_id"] != h.handoff_id for s in frm.trail):
+            frm.trail.append({**step, "dir": "next", "alarm_id": to.alarm_id if to else None})
+            if h.to_crop:
+                frm.trail_crops[h.handoff_id] = h.to_crop
+            frm.audit.append({"at": now, "action": "FOLLOWED", "by": "system",
+                              "note": f"possibly seen next on {h.to_cam_name} (match {h.similarity:.2f})"})
+            self._emit("followed", frm)
+        if to is not None and all(s["handoff_id"] != h.handoff_id for s in to.trail):
+            to.trail.insert(0, {**step, "dir": "from", "alarm_id": frm.alarm_id if frm else None})
+            if h.from_crop:
+                to.trail_crops[h.handoff_id] = h.from_crop
+            if frm is not None:
+                to.incident_id = frm.incident_id or frm.alarm_id
+                for s in frm.trail:  # the earlier step now names the alarm it led to
+                    if s["handoff_id"] == h.handoff_id:
+                        s["alarm_id"] = to.alarm_id
+            to.audit.append({"at": now, "action": "FOLLOWED", "by": "system",
+                             "note": f"possibly arrived from {h.from_cam_name} (match {h.similarity:.2f})"})
+            self._emit("followed", to)
+
+    def trail_crop(self, alarm_id: str, handoff_id: str) -> bytes | None:
+        a = self._alarms.get(alarm_id)
+        return a.trail_crops.get(handoff_id) if a else None
 
     def expire(self) -> None:
         now = datetime.now(UTC)
@@ -148,6 +210,8 @@ class AlarmBook:
                 self._emit("cleared", a, by)
                 if self._open.get(a.cam_id) == alarm_id:
                     del self._open[a.cam_id]
+                self._on_close(set(a.seen))  # the incident is closed here: its fingerprints go
+                a.trail_crops.clear()
             else:
                 raise ValueError(f"cannot {action} an alarm in state {a.state}")
             self._bump()

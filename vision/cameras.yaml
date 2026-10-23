@@ -83,3 +83,11 @@ cameras:
   #   mode: eo
   #   source: rtsp
   #   rtsp: env:CAM8_RTSP_URL
+
+# Where a person can walk between cameras, both ways, and how long it takes (seconds; negative when the views
+# overlap, so a person can appear on the next camera before leaving this one). Only linked cameras are
+# fingerprinted for following, and a fingerprint is only compared with people who left a linked camera
+# inside this window. cam6/cam7 meet at the parked cars: a crossing takes seconds, not minutes.
+links:
+  - cams: [cam6, cam7]
+    walk_s: [-10, 60]

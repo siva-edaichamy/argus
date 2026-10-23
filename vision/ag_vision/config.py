@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 from zoneinfo import ZoneInfo
 
 from .prefilter import PrefilterSettings, enabled_by_env
+from .reid import Link
+from .reid import enabled_by_env as reid_by_env
 from .zones import FULL_FRAME, Policy, Zone
 
 REPO = Path(__file__).resolve().parents[2]
@@ -29,6 +31,7 @@ class Camera:
     zones: list[Zone] = field(default_factory=lambda: [FULL_FRAME])
     prefilter: bool | None = None  # per-camera override of AG_PREFILTER; None = follow the setting
     max_width: int | None = None   # per-camera override of AG_MAX_WIDTH (a handoff camera keeps 1280)
+    links: tuple[Link, ...] = ()    # cameras a person can walk to from here (cameras.yaml `links`)
 
 
 @dataclass(frozen=True)
@@ -42,6 +45,7 @@ class Settings:
     site_tz: ZoneInfo  # zone schedules ("after hours") are evaluated in the site's local time
     prefilter: bool = False  # AG_PREFILTER: CPU motion prefilter in front of the GPU (off = every frame to the GPU)
     prefilter_settings: PrefilterSettings = field(default_factory=PrefilterSettings)
+    reid: bool = True  # AG_REID: fingerprints for following people between linked cameras
 
 
 def _footage_dir() -> Path:
@@ -95,10 +99,22 @@ def _selected(all_cams: list[Camera]) -> list[Camera]:
     return all_cams if want == "all" else [c for c in all_cams if c.id in want.split(",")]
 
 
+def _links(raw: list[dict]) -> dict[str, tuple[Link, ...]]:
+    """cameras.yaml `links`: each entry joins two cameras both ways with a walking window in seconds."""
+    out: dict[str, list[Link]] = {}
+    for e in raw or []:
+        a, b = e["cams"]
+        lo, hi = (float(v) for v in e["walk_s"])
+        out.setdefault(a, []).append(Link(b, lo, hi))
+        out.setdefault(b, []).append(Link(a, lo, hi))
+    return {k: tuple(v) for k, v in out.items()}
+
+
 def load() -> Settings:
     source = os.environ.get("AG_SOURCE", "rtsp" if "VCAP_APPLICATION" in os.environ else "file")
     raw = yaml.safe_load((Path(__file__).resolve().parents[1] / "cameras.yaml").read_text())
     default = Policy(dwell_s=float(os.environ.get("AG_DWELL_S", "1.0")))
+    links = _links(raw.get("links"))
     cams = []
     for c in raw["cameras"]:
         try:
@@ -109,7 +125,7 @@ def load() -> Settings:
         cams.append(Camera(c["id"], c["name"], c["mode"], url,
                            [Zone(z["id"], z["name"], [tuple(p) for p in z["polygon"]], policy=default)
                             for z in c.get("zones", [])] or [FULL_FRAME], _flag(c.get("prefilter")),
-                           int(c["max_width"]) if c.get("max_width") else None))
+                           int(c["max_width"]) if c.get("max_width") else None, links.get(c["id"], ())))
     return Settings(
         cameras=_selected(cams),
         fps=float(os.environ.get("AG_FPS", "10")),
@@ -120,4 +136,5 @@ def load() -> Settings:
         site_tz=ZoneInfo(os.environ.get("AG_SITE_TZ", "America/New_York")),
         prefilter=enabled_by_env(),
         prefilter_settings=PrefilterSettings.from_env(),
+        reid=reid_by_env(),
     )

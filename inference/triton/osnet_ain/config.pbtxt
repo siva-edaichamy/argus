@@ -1,0 +1,12 @@
+# OSNet-AIN x1.0 trained on MSMT17 (QMUL, MIT code; MSMT17 weights are research-only, flagged in
+# docs/provenance.md). Appearance fingerprints for following a person across cameras; never identity.
+# Input: person crops, uint8 NHWC 256x128. The client always sends 8 (it pads), so in practice there is
+# one shape. Normalisation and L2 are folded into the graph (inference/tools/add_reid_preprocess.py).
+# Output: unit-length 512-d fingerprints; cosine similarity is a dot product.
+# Plain CUDA, no TensorRT: it runs once per track, not per frame, and a build stall is not worth 5 ms.
+name: "osnet_ain"
+platform: "onnxruntime_onnx"
+max_batch_size: 0
+input [ { name: "crops", data_type: TYPE_UINT8, dims: [ -1, 256, 128, 3 ] } ]
+output [ { name: "fingerprint", data_type: TYPE_FP32, dims: [ -1, 512 ] } ]
+instance_group [ { kind: KIND_GPU, count: 1 } ]

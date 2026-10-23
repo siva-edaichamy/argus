@@ -1,9 +1,10 @@
-"""ag-console: camera wall + alarm queue for the operator.
+"""ag-console: camera wall + alarm queue for the security officer.
 
     uv run uvicorn ag_console.app:app --port 8095
 
-Env: AG_RABBIT_URI (or a bound p.rabbitmq on CF), AG_VISION_URL (default http://127.0.0.1:8090).
-The browser pulls MJPEG straight from ag-vision; this process serves state over SSE.
+Env: AG_RABBIT_URI (or a bound p.rabbitmq on CF), AG_VISION_URL (default http://127.0.0.1:8090),
+AG_REID_THRESHOLD / AG_REID_MARGIN (the follower's match rule).
+The browser gets frames through this process (/api/cams/{cam}/snapshot.jpg) and state over SSE.
 """
 
 from __future__ import annotations
@@ -28,7 +29,8 @@ from .agent import Agent
 from .alarms import AlarmBook
 from .db import pool
 from .zones import Invalid, ZoneStore
-from .feeds import CameraStatus, EventConsumer, Publisher
+from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer
+from .follow import Follower
 
 REPO = Path(__file__).resolve().parents[2]
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -37,7 +39,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 log = logging.getLogger(__name__)
 
 publisher: Publisher | None = None
-book = AlarmBook(on_change=lambda action, rec: publisher and publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec))
+book = AlarmBook(on_change=lambda action, rec: publisher and publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec),
+                 on_close=lambda tracks: follower.forget(tracks))
+
+
+def _handoff(h) -> None:
+    book.follow(h)
+    if publisher:  # the record of the link (no fingerprint, no crop) goes to Greenplum via ag.handoffs
+        publisher.publish(f"handoff.{h.to_cam}", h.record())
+
+
+follower = Follower(_handoff)
 VISION_URL = os.environ.get("AG_VISION_URL", "http://127.0.0.1:8090")
 cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" highlight
 consumer: EventConsumer | None = None
@@ -75,6 +87,7 @@ def _expiry() -> None:
     while True:
         threading.Event().wait(5)
         book.expire()
+        follower.expire()
 
 
 @asynccontextmanager
@@ -86,6 +99,7 @@ async def lifespan(_: FastAPI):
         publisher.start()
         consumer = EventConsumer(uri, book)
         consumer.start()
+        ReidConsumer(uri, follower.on_fingerprint).start()
     else:
         log.warning("no RabbitMQ configured: the queue will stay empty")
     threading.Thread(target=_expiry, name="expiry", daemon=True).start()
@@ -166,6 +180,14 @@ def crop(alarm_id: str) -> Response:
     return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
 
 
+@app.get("/api/alarms/{alarm_id}/trail/{handoff_id}.jpg")
+def trail_crop(alarm_id: str, handoff_id: str) -> Response:
+    """The other camera's view of a followed person; gone once the alarm is cleared."""
+    if (jpg := book.trail_crop(alarm_id, handoff_id)) is None:
+        raise HTTPException(404)
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/alarms/{alarm_id}/{action}")
 def act(alarm_id: str, action: str) -> dict:
     if action not in ("ack", "clear"):
@@ -228,12 +250,14 @@ def stack() -> dict:
                                     (SELECT count(*) FROM ag_silver.alarm) AS alarms,
                                     (SELECT count(*) FROM ag_silver.alarm_audit) + (SELECT count(*) FROM ag_silver.zone_audit) AS audit,
                                     (SELECT count(*) FROM ag_silver.zone WHERE NOT retired) AS zones,
-                                    (SELECT count(*) FROM ag_silver.zone_policy WHERE NOT retired) AS policies""")[0]
+                                    (SELECT count(*) FROM ag_silver.zone_policy WHERE NOT retired) AS policies,
+                                    (SELECT count(*) FROM ag_silver.handoff) AS handoffs""")[0]
             _stack_cache.update(at=_t.monotonic(), rows=r)
         except Exception as e:
             log.warning("stack counts: %s", e)
     return {"rows": _stack_cache["rows"], "events_seen": book.events_seen,
             "agent": {"model": agent.cfg["model"], "questions": agent.asked, "tool_calls": agent.tool_calls},
+            "follow": follower.view(),
             "egress": {"cloud_calls": 0, "bytes": 0}}
 
 

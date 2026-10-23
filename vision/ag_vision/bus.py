@@ -6,6 +6,8 @@ Topology (declared idempotently):
     track.<cam>   -> stream queue ag.tracks        (one summary per person tracked, at track end)
     health.<cam>  -> classic queue ag.camera-health (latest-state, 1 min TTL)
     config.zones  -> stream queue ag.config        (zone configuration from the console; read from "last")
+    reid.<cam>    -> classic queue ag.reid         (appearance fingerprints for the console's follower:
+                                                    transient, 2 min TTL; never a stream, never stored)
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ import pika
 
 log = logging.getLogger(__name__)
 EXCHANGE = "ag.events"
+REID_ARGS = {"x-message-ttl": 120_000, "x-max-length": 2_000}  # must match ag_console.feeds
 
 
 def declare(ch) -> None:
@@ -32,6 +35,8 @@ def declare(ch) -> None:
     ch.queue_bind("ag.config", EXCHANGE, "config.#")
     ch.queue_declare("ag.camera-health", durable=True, arguments={"x-message-ttl": 60_000})
     ch.queue_bind("ag.camera-health", EXCHANGE, "health.#")
+    ch.queue_declare("ag.reid", durable=False, arguments=REID_ARGS)
+    ch.queue_bind("ag.reid", EXCHANGE, "reid.#")
 
 
 class Publisher:
@@ -66,8 +71,10 @@ class Publisher:
                     except queue.Empty:
                         conn.process_data_events(0)
                         continue
+                    # fingerprints are transient (delivery_mode 1): a broker restart forgets them, as it should
                     ch.basic_publish(EXCHANGE, key, json.dumps(body, default=str).encode(),
-                                     pika.BasicProperties(content_type="application/json", delivery_mode=2))
+                                     pika.BasicProperties(content_type="application/json",
+                                                          delivery_mode=1 if key.startswith("reid.") else 2))
             except Exception as e:  # reconnect on any broker/network failure
                 log.warning("RabbitMQ: %s; reconnecting", e)
                 threading.Event().wait(3)

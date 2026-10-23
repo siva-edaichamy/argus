@@ -38,12 +38,12 @@ const NODES = {
   zone: [642, 430, 160, "hot", "zone", "Follow & Check Zones", "Tracks people in zones", "Lines · areas · hours"],
   bell: [610, 222, 200, "hot", "bell", "Argus Console", "Alarms, wall, dashboard, Ask", "Separate web app"],
   bus: [868, 430, 170, "hot", "bus", "Tanzu RabbitMQ", "Event bus, kept for replay", "Streams · never video"],
-  gem: [1080, 225, 235, "", "bolt", "GemFire", "Open alarms and live tracks", "In-memory hot state"],
+  gem: [1080, 225, 235, "", "bolt", "GemFire", "Open alarms, live tracks, fingerprints", "In-memory hot state"],
   scdf: [1080, 430, 235, "", "flow", "Data Flow", "Streams events into the warehouse", "Spring Cloud Data Flow"],
   db: [1080, 556, 235, "", "db", "Greenplum", "Every event and decision, analysed", "Analysis in-database"],
   lake: [1080, 682, 235, "", "lake", "Tanzu Data Lake", "Long-term archive", "Read through Greenplum"],
   llm: [255, 664, 170, "ai", "chat", "Language model", "Answers the Ask assistant", "Gemma 4 26B · Google"],
-  det: [447, 664, 170, "ai", "chip", "Person detection", "RF-DETR Medium on Triton", "Roboflow · Apache-2.0"],
+  det: [447, 664, 170, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On Triton"],
 };
 // Arrows: [wire id, kind, both ways, points, label lines, label x, y, anchor]
 const EDGES = [
@@ -72,6 +72,7 @@ const METRIC = {
   db: () => `${num(ST.rows?.zone_events)} events stored`,
   det: () => `${avgDet()} ms per frame`,
   llm: () => `${ST.agent?.questions ?? 0} questions answered`,
+  gem: () => `${ST.follow?.held ?? 0} fingerprints · ${ST.follow?.links ?? 0} handoffs`,
 };
 
 const MODELS = [
@@ -152,7 +153,7 @@ function fitStack() {
 async function loadStack() {
   try {
     const d = await (await fetch("/api/stack")).json();
-    ST.rows = d.rows; ST.agent = d.agent;
+    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow;
     const now = Date.now();
     ST.hist.push([now, d.events_seen]); ST.hist = ST.hist.filter(([t]) => now - t <= 60000);
     if (ST.hist.length > 1) {

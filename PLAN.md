@@ -2,7 +2,7 @@
 
 The design record: what Argus is, the decisions it rests on and why, and what remains. `CLAUDE.md` / `AGENTS.md` is the operating contract (how to work in the repo, how to run it). Measured results live in `eval/`.
 
-**Status (2026-10-23).** The plan is approved and building. The perimeter alarm, console, dashboard, zone editor, Ask and Stack views run end to end in dev on seven cameras. Cross-camera following (M4) is next.
+**Status (2026-10-23).** The plan is approved and building. The perimeter alarm, console, dashboard, zone editor, Ask and Stack views run end to end in dev on seven cameras, and cross-camera following (M4) runs on cam6 ↔ cam7. The clothing description card (M3) is next.
 
 ## 1. What it is
 
@@ -78,7 +78,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 |---|---|---|---|
 | Person detection | **RF-DETR Medium**, ONNX with preprocessing folded into the graph, Triton, TensorRT FP16, 2 copies | Roboflow (US), Apache-2.0 | Live |
 | Single-camera tracking | Our own IoU + constant-velocity tracker (OC-SORT-style) | Ours | Live |
-| Cross-camera re-ID | **OSNet-AIN x1.0 (MSMT17)** | QMUL (UK), MIT code; weights trained on a research-only dataset (flagged) | Chosen by the bake-off (§6). Next to build |
+| Cross-camera re-ID | **OSNet-AIN x1.0 (MSMT17)** | QMUL (UK), MIT code; weights trained on a research-only dataset (flagged) | Chosen by the bake-off (§6). Live on cam6 ↔ cam7 |
 | Ask | **Gemma 4 26B**, tool calling, `reasoning_effort=none` | Google (US), Gemma terms (flagged) | Live |
 | Clothing description | Gemma 4 26B vision, once per track, structured JSON with stated limits | Google (US) | Planned. Must not veto small targets (it can't confirm a 41 px person) |
 | Colour without ML | k-means in LAB on the upper and lower crop | Ours | Planned |
@@ -98,12 +98,14 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | 576 px client-side resize | 96–99% the same detections. The differences are 12–33 px people at the 0.35 threshold | commit `9a7a2bf` |
 | Re-ID model | Same-outfit rank-1 on MEVID (11 cameras): OSNet-AIN 54.9, OSNet 29.9, NVIDIA ReID 20–27 | `eval/reid_results.md` |
 | Handoff footage | The MEVA bus lot G341 → station entrance G506 (cam6 → cam7) share the most people; their views meet. Timing and position alone can't link people in that busy scene | `eval/reid_research.md` |
+| Handoff rule | Similarity ≥ 0.65 and 0.10 ahead of the runner-up. With 5 candidates in the window: right person 39.7%, wrong 2.7%, no link otherwise; a wrong link 10.2% of the time when the person isn't there | `eval/handoff_results.md` |
+| Handoff on cam6 ↔ cam7 | 45 links in 10 minutes offline. By eye from one crop each: 23 look right, 8 wrong, 14 can't tell | `eval/handoff_results.md` |
 
 **Still `MEASURE`:**
 - false alarms per hour (day and IR);
 - recall by distance (10 / 30 / 60 / 100 m);
 - zone-entry → console latency (target under 2 s; observed about 0.05–0.07 s after the dwell in dev);
-- handoff accuracy on cam6 → cam7;
+- handoff precision and recall on cam6 ↔ cam7 (needs hand-labelled crossings);
 - A100 throughput;
 - the full demo with the uplink disconnected.
 
@@ -116,8 +118,8 @@ For a customer site, the honest next step is a model bake-off and walking-time c
 | M0 | Repo, MEVA fetch, provenance, Greenplum schemas, foundation services | done |
 | M1 | Looped cameras, ag-vision ingest, console wall, camera health, RTSP cameras | done |
 | M2 | Detect → track → zones → RabbitMQ → alarms → console; record in Greenplum; zone editor and policies; dashboard; Ask; Stack | done (devsink in place of SCDF) |
-| M4 | **Cross-camera following** on cam6 → cam7: OSNet-AIN fingerprint at track end from the full-resolution crop; matching limited by camera layout and walking time; one incident across cameras; gallery expiring with the incident | **next** |
-| M3 | Clothing description card (Gemma vision), IR luminance hedging, snapshots and clips; FA/h and recall in Greenplum against MEVA ground truth | after M4 |
+| M4 | **Cross-camera following** on cam6 ↔ cam7: OSNet-AIN fingerprints from the camera's own crops, early and at track end; matching limited by camera layout and walking time; one incident across cameras with a trail; fingerprints dropped with the window or the incident | **done** (2026-10-23); next: labelled crossings, officer confirm/reject |
+| M3 | Clothing description card (Gemma vision), IR luminance hedging, snapshots and clips; FA/h and recall in Greenplum against MEVA ground truth | **next** |
 | M5 | SCDF processors, `cf push` of both apps, GemFire binding, A100 / Private AI Foundation host | when the foundation is reachable and the hosts are assigned |
 | M6 | Uplink-disconnected rehearsal, demo script | before the demo |
 

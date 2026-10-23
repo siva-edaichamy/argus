@@ -15,15 +15,19 @@ from .alarms import AlarmBook
 log = logging.getLogger(__name__)
 EXCHANGE = "ag.events"
 STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match ag-vision's declarations
+REID_ARGS = {"x-message-ttl": 120_000, "x-max-length": 2_000}  # must match ag_vision.bus
 
 
 def declare(ch) -> None:
     """Every stream the console touches. Idempotent; arguments match ag_vision.bus."""
     ch.exchange_declare(EXCHANGE, "topic", durable=True)
     for q, key in (("ag.zone-events", "zone.#"), ("ag.tracks", "track.#"), ("ag.alarm-events", "alarm.#"),
-                     ("ag.config", "config.#")):
+                     ("ag.config", "config.#"), ("ag.handoffs", "handoff.#")):
         ch.queue_declare(q, durable=True, arguments=STREAM_ARGS)
         ch.queue_bind(q, EXCHANGE, key)
+    # Fingerprints: a classic, non-durable queue with a short TTL. Never a stream: nothing replays them.
+    ch.queue_declare("ag.reid", durable=False, arguments=REID_ARGS)
+    ch.queue_bind("ag.reid", EXCHANGE, "reid.#")
 
 
 class Publisher(threading.Thread):
@@ -86,6 +90,33 @@ class EventConsumer(threading.Thread):
             except Exception as e:
                 log.warning("RabbitMQ: %s; reconnecting", e)
             self.connected = False
+            threading.Event().wait(3)
+
+
+class ReidConsumer(threading.Thread):
+    """Fingerprints from ag-vision -> the follower. Consumed (removed) from ag.reid as they arrive."""
+
+    def __init__(self, uri: str, on_fingerprint):
+        super().__init__(name="reid", daemon=True)
+        self.uri, self.on_fingerprint = uri, on_fingerprint
+
+    def run(self) -> None:
+        while True:
+            try:
+                ch = pika.BlockingConnection(pika.URLParameters(self.uri)).channel()
+                declare(ch)
+
+                def on(_c, _m, _p, body: bytes) -> None:
+                    try:
+                        self.on_fingerprint(json.loads(body))
+                    except (KeyError, ValueError) as e:
+                        log.warning("bad fingerprint message: %s", e)
+
+                ch.basic_consume("ag.reid", on, auto_ack=True)
+                log.info("consuming ag.reid")
+                ch.start_consuming()
+            except Exception as e:
+                log.warning("RabbitMQ (reid): %s; reconnecting", e)
             threading.Event().wait(3)
 
 

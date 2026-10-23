@@ -315,6 +315,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side .audit .at { font-family: var(--mono); color: var(--on-ground-2); font-size: 12px; }
 .side .acts { display: flex; gap: 8px; margin-top: 14px; }
 .side .hedge { font-size: 12.5px; color: var(--on-ground-2); margin-top: 8px; line-height: 1.4; }
+.side { overflow-y: auto; max-height: calc(92vh - 36px); }
+/* following across cameras */
+.card .trail, .spot-alarm .trail { font-size: 12.5px; }
+.trail-box { margin: 10px 0; padding: 10px; border: 1px solid var(--glass-sep); border-radius: 10px; font-size: 13.5px; }
+.trail-box .k { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--on-ground-2); margin-bottom: 8px; }
+.trail-box .step { display: grid; grid-template-columns: 52px 1fr; gap: 10px; align-items: start; padding: 6px 0; }
+.trail-box .step img { width: 52px; height: 96px; object-fit: cover; border-radius: 6px; background: #000; }
+.trail-box .muted { font-size: 12px; color: var(--on-ground-2); margin-top: 2px; }
+.trail-box .btn { margin-top: 6px; }
+.trail-box .hedge { margin-top: 4px; }
 
 @media (max-width: 1200px) { .layout { grid-template-columns: 190px minmax(0, 1fr) 300px; } .chips { display: none; } }
 @media (max-width: 860px) { body { overflow: auto; } .layout, .layout.grid { grid-template-columns: 1fr; height: auto; }

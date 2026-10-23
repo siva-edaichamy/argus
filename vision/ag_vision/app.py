@@ -18,32 +18,41 @@ from . import config
 from .bus import ConfigListener, Publisher
 from .detect import Detector
 from .prefilter import MotionPrefilter
+from .reid import Fingerprinter
 from .worker import CameraWorker
 from .zones import Policy, Zone
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 workers: dict[str, CameraWorker] = {}
+fingerprinter: Fingerprinter | None = None
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    global fingerprinter
     s = config.load()
     bus = Publisher(s.rabbit_uri)
     if s.triton_url:
         warm = Detector(s.triton_url, threshold=s.det_threshold)
         warm.warmup()
         logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, warm.ready())
+        warm._close_quietly(warm._client)  # left open and idle, its keepalive pings earn a GOAWAY from Triton
+    if s.reid and s.triton_url and any(c.links for c in s.cameras):
+        fingerprinter = Fingerprinter(s.triton_url, bus.publish)
+        fingerprinter.start()
     for cam in s.cameras:
         on = s.prefilter if cam.prefilter is None else cam.prefilter
         # One Triton connection per camera, as on CF (one instance per camera). Seven cameras sharing one
         # gRPC channel stalled every minute or two (2026-10-23); five had stalled about once an hour.
         detector = Detector(s.triton_url, threshold=s.det_threshold) if s.triton_url else None
         w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz,
-                         MotionPrefilter(s.prefilter_settings) if on else None)
+                         MotionPrefilter(s.prefilter_settings) if on else None, fingerprinter)
         workers[cam.id] = w
         w.start()
     if s.rabbit_uri:
         ConfigListener(s.rabbit_uri, apply_config).start()
+    logging.getLogger(__name__).info("following people across: %s",
+                                     ", ".join(c for c, w in workers.items() if w.reid) or "no cameras")
     logging.getLogger(__name__).info("CPU prefilter on for: %s",
                                      ", ".join(c for c, w in workers.items() if w.prefilter) or "none")
     yield
