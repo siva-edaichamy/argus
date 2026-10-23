@@ -212,11 +212,26 @@ document.addEventListener("click", (e) => {
 /* ---------- Ask ---------- */
 const askLog = $("#ask-log"), askHist = [];
 $("#ask-open").onclick = () => { $("#ask").hidden = false; $("#ask-input").focus(); };
+// The header bar: ask from any view; the answer opens in the drawer. "/" jumps to it.
+$("#askbar").onsubmit = (e) => {
+  e.preventDefault();
+  const q = $("#askbar-input").value.trim(); if (!q) return;
+  $("#askbar-input").value = ""; $("#askbar-input").blur();
+  $("#ask").hidden = false; sendAsk(q);
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest("input, textarea, select, [contenteditable]")) return;
+  e.preventDefault(); $("#askbar-input").focus();
+});
 $("#ask-close").onclick = () => { $("#ask").hidden = true; };
 for (const b of $("#ask-sugg").children) b.onclick = () => sendAsk(b.textContent);
 $("#ask-form").onsubmit = (e) => { e.preventDefault(); const q = $("#ask-input").value.trim(); if (q) sendAsk(q); };
 fetch("/api/ask/config").then((r) => r.json()).then((c) => {
-  if (!c.enabled) { $("#ask-open").disabled = true; $("#ask-open").title = "Ask needs Greenplum and a language model"; }
+  if (!c.enabled) {
+    $("#ask-open").disabled = true; $("#ask-open").title = "Ask needs Greenplum and a language model";
+    $("#askbar-input").disabled = true; $("#askbar-input").placeholder = "Ask needs Greenplum and a language model";
+  }
   $("#ask-model").textContent = `Read-only · ${c.model} on-prem · answers from recorded detections`;
 }).catch(() => {});
 
@@ -266,3 +281,31 @@ askLog.addEventListener("click", (e) => {
   const c = e.target.closest("[data-camref]");
   if (c) openCam(c.dataset.camref);
 });
+
+/* ---------- shift briefing (right pane) ---------- */
+// Ask writes it on the server, only while someone is looking; this card just shows the latest one.
+let briefTimer = null;
+async function loadBrief() {
+  clearTimeout(briefTimer);
+  let d = null;
+  try { d = await (await fetch("/api/briefing")).json(); } catch { /* console restarting: try again later */ }
+  const card = $("#brief");
+  if (d && d.enabled) {
+    card.hidden = false;
+    card.classList.toggle("busy", !!d.busy);
+    const at = d.at ? fmtTime(d.at).slice(0, 5) : "";
+    $("#brief-at").textContent = d.busy ? "writing…" : at ? `as of ${at}` : "";
+    $("#brief-body").innerHTML = d.text ? md(d.text) + (d.error ? `<p class="hedge">${esc(d.error)} Showing the last briefing.</p>` : "")
+      : d.error ? `<p class="hedge">${esc(d.error)}</p>`
+      : `<p class="muted"><span class="thinking"><i></i><i></i><i></i></span> Reading the last hour…</p>`;
+  } else if (d) card.hidden = true;
+  briefTimer = setTimeout(loadBrief, d && d.busy ? 4000 : 30000);
+}
+$("#brief-refresh").onclick = async () => {
+  $("#brief").classList.add("busy"); $("#brief-at").textContent = "writing…";
+  await fetch("/api/briefing/refresh", { method: "POST" }).catch(() => {});
+  setTimeout(loadBrief, 1500);
+};
+$("#brief-more").onclick = () => { $("#askbar-input").focus(); };
+$("#brief-body").addEventListener("click", (e) => { const c = e.target.closest("[data-camref]"); if (c) openCam(c.dataset.camref); });
+loadBrief();

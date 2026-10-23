@@ -139,6 +139,20 @@ def alarms(minutes: int = 60, cam_id: str | None = None, state: str | None = Non
         ORDER BY raised_at DESC LIMIT :limit::int""", **p))
 
 
+def handoffs(minutes: int = 60, cam_id: str | None = None, limit: int = 20) -> dict:
+    """People possibly followed from one camera to a linked one (appearance + walking time; never identity)."""
+    p = {"minutes": minutes, "limit": min(int(limit), 100), **({"cam": cam_id} if cam_id else {})}
+    where = "AND (from_cam = :cam OR to_cam = :cam)" if cam_id else ""
+    total = pool.rows(f"""{REF}
+        SELECT from_cam, to_cam, count(*) AS handoffs, round(avg(walk_s)::numeric, 1) AS avg_walk_s
+        FROM ag_silver.handoff, r WHERE arrived_at > {WIN} {where} GROUP BY 1, 2 ORDER BY 3 DESC""", **p)
+    recent = pool.rows(f"""{REF}
+        SELECT from_cam, to_cam, left_at, arrived_at, walk_s, similarity
+        FROM ag_silver.handoff, r WHERE arrived_at > {WIN} {where}
+        ORDER BY arrived_at DESC LIMIT :limit::int""", **p)
+    return {"by_route": _clean(total), "recent": _clean(recent), "window": window(minutes)}
+
+
 def entries(cam_id: str | None = None, minutes: int = 60, limit: int = 30) -> list[dict]:
     p = {"minutes": minutes, "limit": min(int(limit), 200), **({"cam": cam_id} if cam_id else {})}
     return _clean(pool.rows(f"""{REF}

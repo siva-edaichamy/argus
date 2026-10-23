@@ -29,7 +29,7 @@ It is a Broadcom/Tanzu demo for a US Federal agency to highlight the art of the 
 3. **Night.** The thermal camera (cam5) works the same way. Colour is never guessed in IR.
 4. **Handoff.** Someone leaves the bus lot (cam6) and arrives at the station entrance (cam7). The alarm shows "possibly seen next on Bus station entrance" with the other camera's crop, and an alarm the person raises there joins the same incident.
 5. **The security officer acts.** Acknowledge, then clear. Every step lands in the audit trail.
-6. **Ask.** "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
+6. **Ask.** The shift briefing already sits beside the alarms. Type in the header bar: "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
 7. **Stack view.** The architecture on one page, with live numbers.
 
 ## Non-negotiables
@@ -184,7 +184,7 @@ The zone editor is the source of truth:
 - **Console**, three panes:
   - left *Standby*: idle cameras, stepping every 5 s;
   - middle *Active*: cameras with someone in a zone, rotating every 8 s. An alarmed camera takes the front and stays; two or more alarms show side by side;
-  - right: summary and alarm queue.
+  - right: summary, the shift briefing card, and the alarm queue.
 - **Grid**: every camera.
 - **Dashboard**: site summary with drill-down per camera.
 - **Zones**: the editor; a policy can be applied to many cameras.
@@ -192,8 +192,13 @@ The zone editor is the source of truth:
 
 **Ask.** One read-only chat agent (`agent.py`):
 - It runs Gemma 4 26B with tool calling, `reasoning_effort=none`, and a prompt that tells it to use its tools first.
-- It has 5 fixed query tools and never writes SQL, acts on alarms or identifies anyone.
+- It has 6 fixed query tools (live status, summary, timeline, zone activity, alarms, possible handoffs) and never writes SQL, acts on alarms or identifies anyone.
 - It is never on the alarm path.
+- **The Ask bar sits in the header** on every view (`/` focuses it); the answer opens in the drawer. The floating button only shows on narrow screens.
+- **Shift briefing** (`agent.Briefing`): a 3-bullet card in the console's right pane.
+  - The code computes the facts: live alarms from the console, the last hour and possible handoffs from Greenplum.
+  - The model only words them, with no tools. When it picked its own tools, it once named the wrong busiest camera.
+  - It is written only while someone is viewing, at most every `AG_BRIEF_EVERY_S` (300), or on refresh. `/api/briefing` also returns the facts it used.
 
 **Wall video.** The browser never talks to ag-vision; the console relays frames at `/api/cams/{cam}/snapshot.jpg`. Viewers share a frame fetched in the last 50 ms.
 - Each tile pulls frames in a loop, one request at a time, because browsers allow about 6 connections per host.
@@ -271,7 +276,7 @@ cd vision && $VENV/vision/Scripts/python ../eval/handoff_check.py          # han
 
 Re-ID model, once: `$VENV/reid/Scripts/python inference/tools/add_reid_preprocess.py <osnet_ain_x1_0_msmt17.onnx> %LOCALAPPDATA%/argus/models/osnet_ain/model.onnx`, then rerun `run_triton.sh`. The threshold calibration is `eval/reid_threshold.py`.
 
-Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`.
+Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`, `AG_BRIEF_EVERY_S`.
 
 ## Gotchas (each one cost real time)
 

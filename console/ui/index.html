@@ -38,6 +38,12 @@
     <span class="posture-text">Perimeter secure</span>
   </div>
 
+  <form class="askbar" id="askbar" role="search" autocomplete="off">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+    <input id="askbar-input" placeholder="Ask Argus about the cameras…" aria-label="Ask Argus about the camera feeds">
+    <kbd title="Press / to ask">/</kbd>
+  </form>
+
   <div class="chips">
     <span class="chip" id="chip-cams" title="Cameras sending frames"><i></i><b>–/5</b> cameras</span>
     <span class="chip" id="chip-det" title="Detector round trip (RF-DETR on Triton)"><i></i>detector <b>–</b></span>
@@ -76,6 +82,18 @@
 
   <aside class="queue" aria-label="Summary and alarms">
     <div class="sum" id="sum"></div>
+    <div class="brief" id="brief" hidden>
+      <div class="brief-head">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+        <h4>Shift briefing</h4>
+        <span class="muted" id="brief-at"></span>
+        <button class="icon-btn small" id="brief-refresh" title="Write a new briefing now" aria-label="Refresh the briefing">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+        </button>
+      </div>
+      <div class="brief-body" id="brief-body"></div>
+      <a class="brief-more" id="brief-more">Ask a follow-up ›</a>
+    </div>
     <div class="queue-head">
       <h2>Alarms</h2>
       <div class="counts">

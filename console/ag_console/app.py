@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import dash
-from .agent import Agent
+from .agent import Agent, Briefing
 from .alarms import AlarmBook
 from .db import pool
 from .zones import Invalid, ZoneStore
@@ -103,6 +103,7 @@ async def lifespan(_: FastAPI):
     else:
         log.warning("no RabbitMQ configured: the queue will stay empty")
     threading.Thread(target=_expiry, name="expiry", daemon=True).start()
+    briefing.start()
     if pool.configured:
         threading.Thread(target=_zones_boot, name="zones-boot", daemon=True).start()
     yield
@@ -210,6 +211,7 @@ def _live() -> dict:
 
 
 agent = Agent(_live)
+briefing = Briefing(agent, lambda: cams.cams)
 
 
 def _gp():
@@ -264,6 +266,20 @@ def stack() -> dict:
 @app.get("/api/ask/config")
 def ask_config() -> dict:
     return {"enabled": agent.configured and pool.configured, "model": agent.cfg["model"]}
+
+
+@app.get("/api/briefing")
+def get_briefing() -> dict:
+    """The shift briefing card. Asking for it is what keeps it fresh (see agent.Briefing)."""
+    return briefing.view(agent.configured and pool.configured)
+
+
+@app.post("/api/briefing/refresh")
+def refresh_briefing() -> dict:
+    if not (agent.configured and pool.configured):
+        raise HTTPException(503, "Ask needs Greenplum and a language model")
+    briefing.refresh()
+    return {"refreshing": True}
 
 
 @app.post("/api/ask")
