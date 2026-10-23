@@ -68,8 +68,14 @@ class Detector:
                 return
             old, self._client, self._gen = self._client, self._connect(), self._gen + 1
         log.warning("Triton %s: channel rebuilt (generation %d)", self._target, self._gen)
+        # close() waits for the wedged channel's calls to drain and can block forever (seen 2026-10-22,
+        # all five camera threads stuck here). Close it off the camera thread and never wait.
+        threading.Thread(target=self._close_quietly, args=(old,), name="grpc-close", daemon=True).start()
+
+    @staticmethod
+    def _close_quietly(client) -> None:
         try:
-            old.close()
+            client.close()
         except Exception:
             pass
 

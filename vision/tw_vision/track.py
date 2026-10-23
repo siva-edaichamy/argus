@@ -7,6 +7,7 @@ Our own implementation of the published idea; no third-party tracker code. Good 
 from __future__ import annotations
 
 import itertools
+import os
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -51,6 +52,7 @@ class Tracker:
         self.cam_id, self.iou_min, self.max_misses, self.min_hits = cam_id, iou_min, max_misses, min_hits
         self.tracks: list[Track] = []
         self._seq = itertools.count(1)
+        self._run = os.urandom(2).hex()  # ids stay unique across restarts: <cam>-<run>-<seq>
 
     def update(self, dets: list[Detection], now: float) -> tuple[list[Track], list[Track]]:
         """Returns (confirmed live tracks, tracks that ended this frame)."""
@@ -75,7 +77,7 @@ class Tracker:
         for di, d in enumerate(dets):
             if di not in matched_d:
                 b = boxes[di]
-                self.tracks.append(Track(f"{self.cam_id}-{next(self._seq):05d}", b, d.score,
+                self.tracks.append(Track(f"{self.cam_id}-{self._run}-{next(self._seq):05d}", b, d.score,
                                          first_seen=now, last_seen=now, best_h=float(b[3] - b[1])))
         ended = [t for t in self.tracks if t.misses > self.max_misses]
         self.tracks = [t for t in self.tracks if t.misses <= self.max_misses]

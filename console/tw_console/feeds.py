@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
 import threading
 import urllib.request
 
@@ -12,6 +13,49 @@ import pika
 from .alarms import AlarmBook
 
 log = logging.getLogger(__name__)
+EXCHANGE = "tw.events"
+STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match tw-vision's declarations
+
+
+def declare(ch) -> None:
+    """Every stream the console touches. Idempotent; arguments match tw_vision.bus."""
+    ch.exchange_declare(EXCHANGE, "topic", durable=True)
+    for q, key in (("tw.zone-events", "zone.#"), ("tw.tracks", "track.#"), ("tw.alarm-events", "alarm.#")):
+        ch.queue_declare(q, durable=True, arguments=STREAM_ARGS)
+        ch.queue_bind(q, EXCHANGE, key)
+
+
+class Publisher(threading.Thread):
+    """Alarm lifecycle -> tw.events / alarm.<cam>. Callers enqueue; one thread owns the connection."""
+
+    def __init__(self, uri: str):
+        super().__init__(name="alarm-publisher", daemon=True)
+        self.uri, self._q = uri, queue.Queue(maxsize=10_000)
+
+    def publish(self, routing_key: str, body: dict) -> None:
+        try:
+            self._q.put_nowait((routing_key, body))
+        except queue.Full:
+            log.warning("alarm publish queue full; dropping %s", routing_key)
+
+    def run(self) -> None:
+        while True:
+            try:
+                conn = pika.BlockingConnection(pika.URLParameters(self.uri))
+                ch = conn.channel()
+                declare(ch)
+                ch.confirm_delivery()
+                while True:
+                    try:
+                        key, body = self._q.get(timeout=5)
+                    except queue.Empty:
+                        conn.process_data_events(0)
+                        continue
+                    ch.basic_publish(EXCHANGE, key, json.dumps(body, default=str).encode(),
+                                     pika.BasicProperties(content_type="application/json", delivery_mode=2))
+            except Exception as e:
+                log.warning("RabbitMQ publisher: %s; reconnecting", e)
+                threading.Event().wait(3)
 
 
 class EventConsumer(threading.Thread):

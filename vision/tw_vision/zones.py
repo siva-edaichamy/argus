@@ -40,7 +40,7 @@ def gate(track: Track, zones: list[Zone], size: tuple[int, int], now: float, dwe
         if z.contains(fx / w, min(fy / h, 0.999)):
             st["since"] = st["since"] or now
             if not st["alarmed"] and now - st["since"] >= dwell_s:
-                st["alarmed"] = True
+                st["alarmed"] = st["ever"] = True
                 events.append(("enter", z))
         else:
             if st["alarmed"]:

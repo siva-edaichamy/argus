@@ -17,12 +17,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import dash
+from .agent import Agent
 from .alarms import AlarmBook
-from .feeds import CameraStatus, EventConsumer
+from .db import pool
+from .feeds import CameraStatus, EventConsumer, Publisher
 
 REPO = Path(__file__).resolve().parents[2]
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -30,7 +33,8 @@ load_dotenv(REPO / ".env")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
 
-book = AlarmBook()
+publisher: Publisher | None = None
+book = AlarmBook(on_change=lambda action, rec: publisher and publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec))
 VISION_URL = os.environ.get("TW_VISION_URL", "http://127.0.0.1:8090")
 cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" highlight
 consumer: EventConsumer | None = None
@@ -54,9 +58,11 @@ def _expiry() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    global consumer
+    global consumer, publisher
     cams.start()
     if uri := _rabbit_uri():
+        publisher = Publisher(uri)
+        publisher.start()
         consumer = EventConsumer(uri, book)
         consumer.start()
     else:
@@ -121,6 +127,61 @@ def act(alarm_id: str, action: str) -> dict:
         raise HTTPException(404, "no such alarm")
     except ValueError as e:
         raise HTTPException(409, str(e))
+
+
+def _live() -> dict:
+    """The agent's view of right now: camera liveness and people in view, open alarms."""
+    snap = book.snapshot()
+    return {"cameras": [{"cam_id": c["cam"], "name": c["name"], "mode": c["mode"], "state": c["state"],
+                         "people_in_view": c.get("tracks", 0)} for c in cams.cams],
+            "open_alarms": [{k: a[k] for k in ("alarm_id", "cam_id", "cam_name", "state", "zones", "people",
+                                               "inside", "raised_at")} for a in snap["alarms"] if a["state"] != "CLEARED"]}
+
+
+agent = Agent(_live)
+
+
+def _gp():
+    if not pool.configured:
+        raise HTTPException(503, "Greenplum is not configured")
+
+
+def _minutes(m: int) -> int:
+    return max(5, min(int(m), 7 * 1440))
+
+
+@app.get("/api/dash/summary")
+def dash_summary(minutes: int = 60) -> dict:
+    _gp()
+    m = _minutes(minutes)
+    return dash.site(m)
+
+
+@app.get("/api/dash/camera/{cam_id}")
+def dash_camera(cam_id: str, minutes: int = 60) -> dict:
+    _gp()
+    if cam_id not in {c["cam"] for c in cams.cams}:
+        raise HTTPException(404, "unknown camera")
+    return dash.camera(cam_id, _minutes(minutes))
+
+
+@app.get("/api/ask/config")
+def ask_config() -> dict:
+    return {"enabled": agent.configured and pool.configured, "model": agent.cfg["model"]}
+
+
+@app.post("/api/ask")
+def ask(body: dict = Body(...)) -> dict:
+    if not agent.configured:
+        raise HTTPException(503, "no language model configured")
+    q = str(body.get("question", "")).strip()
+    if not q:
+        raise HTTPException(400, "empty question")
+    try:
+        return agent.ask(q, body.get("history") or [], int(body.get("tz_offset_min", 0)), cams.cams)
+    except OSError as e:  # model endpoint down or slow
+        log.warning("ask failed: %s", e)
+        raise HTTPException(502, "the language model did not answer")
 
 
 @app.get("/")

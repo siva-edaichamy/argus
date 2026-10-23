@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -87,6 +87,17 @@ class CameraWorker(threading.Thread):
             ev["crop_jpeg_b64"] = base64.b64encode(self.best_crops.get(t.track_id) or crop_jpeg(rgb, t.box)).decode()
         return ev
 
+    def _track_summary(self, t: Track) -> dict:
+        """Published once when a track ends: who was seen (not who they are), for how long, how big."""
+        now_utc, now_mono = datetime.now(UTC), time.monotonic()
+        at = lambda mono: now_utc - timedelta(seconds=now_mono - mono)
+        return {
+            "track_id": t.track_id, "cam_id": self.cam.id, "cam_name": self.cam.name, "mode": self.cam.mode,
+            "first_seen": at(t.first_seen), "last_seen": at(t.last_seen), "max_box_h_px": round(t.best_h, 1),
+            "hits": t.hits, "zones": [z.zone_id for z in self.cam.zones if t.state.get(z.zone_id, {}).get("ever")],
+            "published_at": now_utc,
+        }
+
     def _draw(self, rgb: np.ndarray, tracks: list[Track]) -> Image.Image:
         img = Image.fromarray(rgb)
         d = ImageDraw.Draw(img)  # zones are drawn by the console as a live overlay, not burned in
@@ -117,6 +128,7 @@ class CameraWorker(threading.Thread):
                     for t in gone:
                         for kind, zone in ended(t, self.cam.zones):
                             self.bus.publish(f"zone.{self.cam.id}", self._event(kind, t, zone, captured_at, None))
+                        self.bus.publish(f"track.{self.cam.id}", self._track_summary(t))
                         self.best_crops.pop(t.track_id, None)
                 except Exception as e:  # Triton down: keep the wall live, report it in health
                     self.det_errors += 1

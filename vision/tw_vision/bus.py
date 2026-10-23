@@ -3,6 +3,7 @@
 Topology (declared idempotently):
   exchange  tw.events (topic)
     zone.<cam>    -> stream queue tw.zone-events   (replayable; SCDF and Greenplum read it)
+    track.<cam>   -> stream queue tw.tracks        (one summary per person tracked, at track end)
     health.<cam>  -> classic queue tw.camera-health (latest-state, 1 min TTL)
 """
 
@@ -24,6 +25,8 @@ def declare(ch) -> None:
     ch.queue_declare("tw.zone-events", durable=True,
                      arguments={"x-queue-type": "stream", "x-max-age": "7D"})
     ch.queue_bind("tw.zone-events", EXCHANGE, "zone.#")
+    ch.queue_declare("tw.tracks", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
+    ch.queue_bind("tw.tracks", EXCHANGE, "track.#")
     ch.queue_declare("tw.camera-health", durable=True, arguments={"x-message-ttl": 60_000})
     ch.queue_bind("tw.camera-health", EXCHANGE, "health.#")
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import itertools
 import threading
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -39,6 +41,10 @@ class Alarm:
     crop: bytes | None = None    # first person's best crop (the VLM input)
     score: float = 0.0
     box_h_px: float = 0.0
+    first_track: str = ""
+    acked_at: str | None = None
+    acked_by: str | None = None
+    cleared_at: str | None = None
     audit: list[dict] = field(default_factory=list)
 
     @property
@@ -58,7 +64,9 @@ class Alarm:
 
 
 class AlarmBook:
-    def __init__(self, keep: int = 100):
+    def __init__(self, keep: int = 100, on_change: Callable[[str, dict], None] | None = None):
+        """on_change(action, record) fires for raised / updated / acknowledged / cleared (for the record)."""
+        self._on_change = on_change or (lambda *_: None)
         self._lock = threading.Lock()
         self._alarms: dict[str, Alarm] = {}
         self._open: dict[str, str] = {}  # cam_id -> alarm_id (not yet cleared)
@@ -70,6 +78,16 @@ class AlarmBook:
     def _bump(self) -> None:
         self.version += 1
 
+    def _emit(self, action: str, a: Alarm, by: str = "system") -> None:
+        v = a.view()
+        v.pop("audit", None)
+        self._on_change(action, {
+            "audit_id": str(uuid.uuid4()), "action": action, "actor": by, "at": datetime.now(UTC).isoformat(),
+            "alarm": {**v, "published_at": a.received_at.isoformat(), "zone_ids": list(a.zones),
+                      "first_track": a.first_track, "acked_at": a.acked_at, "acked_by": a.acked_by,
+                      "cleared_at": a.cleared_at},
+        })
+
     def on_event(self, ev: dict) -> None:
         now = datetime.now(UTC)
         with self._lock:
@@ -78,18 +96,24 @@ class AlarmBook:
             a = self._alarms.get(self._open.get(cam, ""))
             if ev["event_type"] == "enter":
                 if a is None:
-                    a = Alarm(f"A-{now:%H%M%S}-{next(self._seq):03d}", cam, ev["cam_name"], ev["mode"],
-                              raised_at=_ts(ev["observed_at"]), received_at=now)
+                    a = Alarm(f"A-{now:%y%m%d-%H%M%S}-{next(self._seq):03d}", cam, ev["cam_name"], ev["mode"],
+                              raised_at=_ts(ev["observed_at"]), received_at=now, first_track=track)
                     a.audit.append({"at": now.isoformat(), "action": "RAISED", "by": "system",
                                     "note": f"person in {ev['zone_name']}"})
                     self._alarms[a.alarm_id], self._open[cam] = a, a.alarm_id
                     self._trim()
+                    raised = True
+                else:
+                    raised = False
                 a.zones[ev["zone_id"]] = ev["zone_name"]
                 a.inside[track] = now
-                a.seen.add(track)
                 a.last_activity = now
                 if ev.get("crop_jpeg_b64") and (a.crop is None or ev["score"] > a.score):
                     a.crop, a.score, a.box_h_px = base64.b64decode(ev["crop_jpeg_b64"]), ev["score"], ev["box_h_px"]
+                joined = track not in a.seen
+                a.seen.add(track)
+                if raised or joined:
+                    self._emit("raised" if raised else "updated", a)
                 self._bump()
             elif ev["event_type"] == "exit" and a is not None and track in a.inside:
                 del a.inside[track]
@@ -114,12 +138,14 @@ class AlarmBook:
                 raise KeyError(alarm_id)
             now = datetime.now(UTC).isoformat()
             if action == "ack" and a.state == "NEW":
-                a.state = "ACKNOWLEDGED"
+                a.state, a.acked_at, a.acked_by = "ACKNOWLEDGED", now, by
                 a.audit.append({"at": now, "action": "ACKNOWLEDGED", "by": by})
+                self._emit("acknowledged", a, by)
             elif action == "clear" and a.state != "CLEARED":
-                a.state = "CLEARED"
+                a.state, a.cleared_at = "CLEARED", now
                 a.inside.clear()
                 a.audit.append({"at": now, "action": "CLEARED", "by": by})
+                self._emit("cleared", a, by)
                 if self._open.get(a.cam_id) == alarm_id:
                     del self._open[a.cam_id]
             else:
