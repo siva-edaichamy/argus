@@ -29,12 +29,15 @@ workers: dict[str, CameraWorker] = {}
 async def lifespan(_: FastAPI):
     s = config.load()
     bus = Publisher(s.rabbit_uri)
-    detector = None
     if s.triton_url:
-        detector = Detector(s.triton_url, threshold=s.det_threshold)
-        logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, detector.ready())
+        warm = Detector(s.triton_url, threshold=s.det_threshold)
+        warm.warmup()
+        logging.getLogger(__name__).info("Triton %s ready=%s", s.triton_url, warm.ready())
     for cam in s.cameras:
         on = s.prefilter if cam.prefilter is None else cam.prefilter
+        # One Triton connection per camera, as on CF (one instance per camera). Seven cameras sharing one
+        # gRPC channel stalled every minute or two (2026-10-23); five had stalled about once an hour.
+        detector = Detector(s.triton_url, threshold=s.det_threshold) if s.triton_url else None
         w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz,
                          MotionPrefilter(s.prefilter_settings) if on else None)
         workers[cam.id] = w

@@ -285,4 +285,14 @@ def index() -> FileResponse:
     return FileResponse(UI / "index.html", headers={"Cache-Control": "no-store"})
 
 
-app.mount("/", StaticFiles(directory=UI), name="ui")
+class UIFiles(StaticFiles):
+    """The UI, with browsers told to recheck every load (ETag makes that cheap): a page left open across
+    an update otherwise keeps running old code, as on 2026-10-23 when a stale wall froze its 7th camera."""
+
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/", UIFiles(directory=UI), name="ui")

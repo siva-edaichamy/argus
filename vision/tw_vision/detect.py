@@ -8,13 +8,19 @@ model graph (inference/tools/add_preprocess.py). The gRPC client is safe to shar
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from dataclasses import dataclass
 
 import numpy as np
+from PIL import Image
 
 log = logging.getLogger(__name__)
 PERSON = 1  # COCO-91 category id
+# Every frame is sent at the model's own input size. The graph resizes to 576x576 anyway, and Triton's
+# TensorRT engine is rebuilt whenever it sees a new frame size: with 704x480 and 1280x720 cameras mixed,
+# calls stalled behind rebuilds and the gRPC client wedged (2026-10-23). One size: no rebuilds, ~1 MB a call.
+SEND = int(os.environ.get("TW_DET_SIZE", "576"))  # 0 = send frames as they are
 
 
 @dataclass(frozen=True)
@@ -57,9 +63,15 @@ class Detector:
         # Keepalive pings notice a dead connection (laptop sleep, WSL port relay reset) instead of
         # waiting on it forever. Seen 2026-10-22: blocking infer() ignored client_timeout and all
         # five camera threads hung for hours on one wedged channel.
-        ka = self._tg.KeepAliveOptions(keepalive_time_ms=10_000, keepalive_timeout_ms=5_000,
-                                       keepalive_permit_without_calls=True, http2_max_pings_without_data=0)
-        return self._tg.InferenceServerClient(self._target, keepalive_options=ka)
+        # use_local_subchannel_pool: gRPC otherwise shares one TCP connection between every channel to the
+        # same address in the process, so a "rebuilt" channel reused the stuck connection and all cameras
+        # stayed wedged while a fresh process got answers in 0.1 s (2026-10-23). Now each channel, and each
+        # rebuild, opens its own connection.
+        opts = [("grpc.max_send_message_length", 2**31 - 1), ("grpc.max_receive_message_length", 2**31 - 1),
+                ("grpc.keepalive_time_ms", 10_000), ("grpc.keepalive_timeout_ms", 5_000),
+                ("grpc.keepalive_permit_without_calls", 1), ("grpc.http2.max_pings_without_data", 0),
+                ("grpc.use_local_subchannel_pool", 1)]
+        return self._tg.InferenceServerClient(self._target, channel_args=opts)
 
     def _reset(self, gen: int) -> None:
         """Rebuild the channel once per failure, however many threads saw it fail."""
@@ -78,6 +90,26 @@ class Detector:
             client.close()
         except Exception:
             pass
+
+    def warmup(self) -> None:
+        """Calls at the send size with a long deadline, so TensorRT builds happen before the cameras start.
+        Several at once, because Triton runs more than one copy of the model and each builds its own engine."""
+        side = SEND or 576
+        x = np.zeros((1, side, side, 3), np.uint8)
+
+        def one() -> None:
+            inp = self._tg.InferInput("frame", list(x.shape), "UINT8")
+            inp.set_data_from_numpy(x)
+            try:
+                self._client.infer(self.model, [inp], client_timeout=600)
+            except Exception as e:
+                log.warning("Triton warm-up failed: %s", e)
+
+        calls = [threading.Thread(target=one) for _ in range(4)]
+        for t in calls:
+            t.start()
+        for t in calls:
+            t.join()
 
     def ready(self) -> bool:
         try:
@@ -107,6 +139,8 @@ class Detector:
 
     def __call__(self, rgb: np.ndarray) -> list[Detection]:
         h, w = rgb.shape[:2]
+        if SEND and (h, w) != (SEND, SEND):  # boxes come back normalised, so scaling them uses h, w above
+            rgb = np.asarray(Image.fromarray(rgb).resize((SEND, SEND), Image.BILINEAR))
         x = np.ascontiguousarray(rgb[None], dtype=np.uint8)
         inp = self._tg.InferInput("frame", list(x.shape), "UINT8")
         inp.set_data_from_numpy(x)
