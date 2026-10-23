@@ -490,3 +490,57 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .alog .at { font-family: var(--mono); color: var(--on-ground-2); font-size: 11.5px; }
 .msgline { font-size: 12.5px; margin-top: 8px; } .msgline.err { color: var(--crit); } .msgline.ok { color: var(--ok); }
 @media (max-width: 1300px) { .zed { grid-template-columns: 160px 1fr 320px; } }
+
+
+/* ---------- stack view ---------- */
+.stack { position: absolute; top: 66px; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 18px 22px 90px; }
+.stack[hidden] { display: none; }
+.stk-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 16px; }
+.stk-head h1 { margin: 0; font-size: 26px; font-weight: 700; }
+.stk-head p { margin: 4px 0 0; color: var(--on-ground-2); font-size: 14.5px; }
+.stk-legend { margin-left: auto; display: flex; gap: 6px; }
+.st { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+.st.live { background: var(--ok-bg); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent); }
+.st.standin { background: color-mix(in srgb, var(--seen) 16%, transparent); color: var(--seen); border: 1px solid color-mix(in srgb, var(--seen) 40%, transparent); }
+.st.planned { background: transparent; color: var(--on-ground-2); border: 1px dashed var(--glass-line); }
+
+.flow { display: flex; align-items: stretch; gap: 0; margin-bottom: 16px; overflow-x: auto; padding: 4px 2px 10px; }
+.step { flex: 1 1 0; min-width: 158px; display: flex; flex-direction: column; gap: 6px; padding: 12px 12px 12px; border-radius: var(--r);
+  background: var(--glass); border: 1px solid var(--glass-line); box-shadow: var(--sh); transition: border-color .3s, box-shadow .3s; }
+.step-top { display: flex; align-items: center; gap: 8px; }
+.step .num { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 600 12px var(--mono); background: var(--dos-gold); color: var(--dos-blue); }
+.step .ic svg { width: 24px; height: 24px; fill: none; stroke: var(--dos-gold); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.step .st { margin-left: auto; font-size: 9.5px; padding: 2px 6px; }
+.step h3 { margin: 2px 0 0; font-size: 15px; font-weight: 700; }
+.step p { margin: 0; font-size: 12.5px; color: var(--on-ground-2); line-height: 1.4; flex: 1; }
+.step .metric b { display: block; font: 500 22px var(--mono); line-height: 1.1; color: var(--on-ground); }
+.step .metric span { font-size: 11px; color: var(--on-ground-2); }
+.step .tech { display: flex; flex-wrap: wrap; gap: 4px; }
+.step .tech code { font: 11px var(--mono); padding: 2px 6px; border-radius: 6px; border: 1px solid var(--glass-line); color: var(--on-ground-2); background: var(--glass-2); }
+.step.pulse { animation: steppulse .9s ease; }
+@keyframes steppulse { 30% { border-color: var(--dos-gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dos-gold) 35%, transparent), var(--sh); } }
+.step.busy { border-color: color-mix(in srgb, var(--seen) 60%, transparent); }
+.step.alarm { border-color: var(--crit); box-shadow: 0 0 0 2px var(--crit), 0 0 26px color-mix(in srgb, var(--crit) 45%, transparent); }
+.step.alarm .metric b { color: var(--crit); }
+.step.operator { flex: .8 1 0; background: color-mix(in srgb, var(--dos-gold) 10%, var(--glass)); border-color: color-mix(in srgb, var(--dos-gold) 45%, transparent); }
+.wire { flex: 0 0 22px; position: relative; align-self: center; height: 2px; background: color-mix(in srgb, var(--dos-gold) 45%, transparent); }
+.wire::after { content: ""; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left: 6px solid color-mix(in srgb, var(--dos-gold) 70%, transparent); border-right: 0; }
+.wire i { position: absolute; top: -3px; left: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--dos-gold); opacity: 0; box-shadow: 0 0 8px var(--dos-gold); }
+.wire.flow-on i { animation: wirerun .5s linear; }
+@keyframes wirerun { 0% { left: 0; opacity: 1; } 100% { left: calc(100% - 8px); opacity: 1; } }
+
+.stk-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+.stk-side { display: flex; flex-direction: column; gap: 14px; }
+.layers { display: flex; flex-direction: column; gap: 8px; }
+.lyr { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--glass-line); background: var(--glass-2); }
+.lyr h4 { margin: 0; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lyr h4 code { font: 11px var(--mono); color: var(--dos-gold); border: 1px solid color-mix(in srgb, var(--dos-gold) 40%, transparent); padding: 1px 6px; border-radius: 6px; }
+.lyr p { margin: 3px 0 0; font-size: 12.5px; color: var(--on-ground-2); line-height: 1.4; }
+.lyr.off { border-style: dashed; background: transparent; }
+.lyr.off h4 code { color: var(--on-ground-2); border-color: var(--glass-line); }
+.lyr .zero { text-align: center; } .lyr .zero b { display: block; font: 600 24px var(--mono); color: var(--ok); } .lyr .zero span { font-size: 11px; color: var(--on-ground-2); }
+.never { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; } .never li::marker { color: var(--crit); content: "✕  "; }
+.rec { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.rec div { background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 10px; padding: 8px 10px; }
+.rec b { display: block; font: 500 18px var(--mono); } .rec span { font-size: 11px; color: var(--on-ground-2); }
+@media (max-width: 1300px) { .stk-grid { grid-template-columns: 1fr; } }

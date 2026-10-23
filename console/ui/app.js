@@ -25,14 +25,16 @@ let currentView = "console";
 function setView(v) {
   v = { wall: "console", split: "grid" }[v] || v;  // names before 2026-10-23
   currentView = v;
-  const dashOn = v === "dash", zedOn = v === "zones";
-  $(".layout").hidden = dashOn || zedOn;
+  const dashOn = v === "dash", zedOn = v === "zones", stackOn = v === "stack";
+  $(".layout").hidden = dashOn || zedOn || stackOn;
   $("#dash").hidden = !dashOn;
   $("#zed").hidden = !zedOn;
+  $("#stack").hidden = !stackOn;
   $(".layout").classList.toggle("grid", v === "grid");
-  for (const k of ["console", "grid", "dash", "zones"]) $(`#view-${k}`).classList.toggle("on", v === k);
-  pauseWall(dashOn || zedOn);
+  for (const k of ["console", "grid", "dash", "zones", "stack"]) $(`#view-${k}`).classList.toggle("on", v === k);
+  pauseWall(dashOn || zedOn || stackOn);
   if (zedOn && window.zedShow) window.zedShow();
+  if (stackOn && window.stackShow) window.stackShow();
   if (S.cameras.length) layoutTiles();
   if (dashOn && window.dashShow) window.dashShow();
   if (v === "console") loadSum();
@@ -48,6 +50,7 @@ function pauseWall(paused) {
 $("#view-console").onclick = () => setView("console");
 $("#view-grid").onclick = () => setView("grid");
 $("#view-zones").onclick = () => setView("zones");
+$("#view-stack").onclick = () => setView("stack");
 $("#view-dash").onclick = () => setView("dash");
 
 let soundOn = store.get("tw-sound", "1") === "1", audio = null;
@@ -264,6 +267,7 @@ function renderWall() {
   setChip("#chip-bus", S.system.bus);
   renderSpot();
   if (window.dashLive) window.dashLive();
+  if (window.stackLive) window.stackLive();
   // posture
   const p = $("#posture"), occ = Object.keys(S.occupied).length, nnew = S.alarms.filter((a) => a.state === "NEW").length;
   p.className = "posture" + (occ ? " alarm" : nnew ? " pending" : "");

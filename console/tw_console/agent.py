@@ -77,6 +77,8 @@ class Agent:
     def __init__(self, live: Callable[[], dict]):
         self.live = live
         self.cfg = llm_config()
+        self.asked = 0       # questions answered, for the Stack view
+        self.tool_calls = 0
 
     @property
     def configured(self) -> bool:
@@ -160,6 +162,7 @@ Rules:
                           "tools if the question is not about camera activity at all."}]
                 continue
             if not calls:
+                self.asked += 1
                 return {"answer": (msg.get("content") or "").strip() or "I couldn't produce an answer.",
                         "steps": steps, "model": self.cfg["model"], "ms": round((time.perf_counter() - t0) * 1000)}
             msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
@@ -176,6 +179,7 @@ Rules:
                     log.warning("tool %s failed: %s", name, e)
                     out = {"error": f"query failed: {type(e).__name__}"}
                 steps.append({"tool": name, "args": args, "ms": round((time.perf_counter() - s0) * 1000)})
+                self.tool_calls += 1
                 msgs.append({"role": "tool", "tool_call_id": call.get("id", name), "name": name,
                              "content": json.dumps(out, default=str)[:12000]})
         return {"answer": "That needed more steps than I allow; try a narrower question.", "steps": steps,

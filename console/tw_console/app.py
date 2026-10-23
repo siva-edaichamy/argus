@@ -186,6 +186,29 @@ def dash_camera(cam_id: str, minutes: int = 60) -> dict:
     return dash.camera(cam_id, _minutes(minutes))
 
 
+_stack_cache: dict = {"at": 0.0, "rows": {}}
+
+
+@app.get("/api/stack")
+def stack() -> dict:
+    """Live counts for the Stack view. Table counts are cached 10 s (Greenplum count(*) is a full scan)."""
+    import time as _t
+    if pool.configured and _t.monotonic() - _stack_cache["at"] > 10:
+        try:
+            r = pool.rows("""SELECT (SELECT count(*) FROM tw_bronze.zone_event) AS zone_events,
+                                    (SELECT count(*) FROM tw_silver.track) AS tracks,
+                                    (SELECT count(*) FROM tw_silver.alarm) AS alarms,
+                                    (SELECT count(*) FROM tw_silver.alarm_audit) + (SELECT count(*) FROM tw_silver.zone_audit) AS audit,
+                                    (SELECT count(*) FROM tw_silver.zone WHERE NOT retired) AS zones,
+                                    (SELECT count(*) FROM tw_silver.zone_policy WHERE NOT retired) AS policies""")[0]
+            _stack_cache.update(at=_t.monotonic(), rows=r)
+        except Exception as e:
+            log.warning("stack counts: %s", e)
+    return {"rows": _stack_cache["rows"], "events_seen": book.events_seen,
+            "agent": {"model": agent.cfg["model"], "questions": agent.asked, "tool_calls": agent.tool_calls},
+            "egress": {"cloud_calls": 0, "bytes": 0}}
+
+
 @app.get("/api/ask/config")
 def ask_config() -> dict:
     return {"enabled": agent.configured and pool.configured, "model": agent.cfg["model"]}
