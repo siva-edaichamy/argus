@@ -1,0 +1,21 @@
+# Argus RTSP test: one camera-like path with a login, RTSP over TCP only, local machine only.
+logLevel: info
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
+authInternalUsers:
+  - user: argus
+    pass: CHANGE_ME          # must match the password in CAM6_RTSP_URL (.env)
+    ips: []
+    permissions:
+      - action: publish
+        path: cam6
+      - action: read
+        path: cam6
+paths:
+  cam6:

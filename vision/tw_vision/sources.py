@@ -32,9 +32,10 @@ def frames(url: str, fps: float) -> Iterator[Frame]:
             yield from _read(url, fps, paced=is_file)
             backoff = 1.0  # file reached EOF cleanly: loop
         except (av.FFmpegError, OSError) as e:
-            log.warning("source %s: %s; retry in %.0fs", safe(url), e, backoff)
+            # FFmpeg repeats the full URL in its error text: mask both, or the camera password lands in the log
+            log.warning("source %s: %s; retry in %.0fs", safe(url), safe(str(e)), backoff)
             time.sleep(backoff)
-            backoff = min(backoff * 2, 30)
+            backoff = min(backoff * 2, 10)  # a camera that blips should be back within seconds
 
 
 def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:

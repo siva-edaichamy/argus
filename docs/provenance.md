@@ -27,7 +27,7 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 |---|---|---|---|
 | NVIDIA Triton Inference Server | A100 | BSD-3 | inference only, no app logic |
 | Ollama | A100 | MIT | VLM serving |
-| MediaMTX | Tanzu Platform (tw-cams) | MIT | looped RTSP |
+| MediaMTX v1.21.1 | Tanzu Platform (tw-cams); dev RTSP test (`deploy/local/mediamtx-test.yml`) | MIT | looped RTSP. Windows build verified by GitHub sha256 digest |
 | RabbitMQ, SCDF, Spring Boot / Cloud Stream | Tanzu Platform | MPL-2.0 / Apache-2.0 | Tanzu service tiles |
 | PyAV / opencv-python wheels | tw-vision | BSD / Apache-2.0, **bundled FFmpeg is LGPL** | decode only. LGPL dynamic linking: flag for legal review |
 | FastAPI, Uvicorn, pika, python-dotenv | tw-console, tw-vision | MIT / BSD-3 / BSD-3 / BSD-3 | |
