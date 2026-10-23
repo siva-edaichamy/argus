@@ -21,14 +21,28 @@ const root = document.documentElement;
 root.dataset.theme = store.get("tw-theme", "dark");
 $("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("tw-theme", root.dataset.theme); };
 
+let currentView = "wall";
 function setView(v) {
+  currentView = v;
+  const dashOn = v === "dash";
+  $(".layout").hidden = dashOn;
+  $("#dash").hidden = !dashOn;
   $(".layout").classList.toggle("split", v === "split");
-  $("#view-wall").classList.toggle("on", v !== "split"); $("#view-split").classList.toggle("on", v === "split");
+  for (const k of ["wall", "split", "dash"]) $(`#view-${k}`).classList.toggle("on", v === k);
+  pauseWall(dashOn);
+  if (dashOn && window.dashShow) window.dashShow();
   store.set("tw-view", v);
+}
+// Browsers allow ~6 connections per host: the wall's 5 MJPEG streams pause while the dashboard is up.
+function pauseWall(paused) {
+  for (const [cam, t] of tiles) {
+    const img = $("img", t), src = `${VISION}/cams/${cam}/mjpeg`;
+    if (paused) img.removeAttribute("src"); else if (img.getAttribute("src") !== src) img.src = src;
+  }
 }
 $("#view-wall").onclick = () => setView("wall");
 $("#view-split").onclick = () => setView("split");
-setView(store.get("tw-view", "wall"));
+$("#view-dash").onclick = () => setView("dash");
 
 let soundOn = store.get("tw-sound", "1") === "1", audio = null;
 const soundBtn = $("#btn-sound");
@@ -80,6 +94,7 @@ function buildWall() {
   wall.innerHTML = "";
   for (const cam of S.cameras) { const t = makeTile(cam); tiles.set(cam.cam, t); wall.appendChild(t); }
   wall.appendChild(h("section", "spot", "")).id = "spot";
+  pauseWall(currentView === "dash");
 }
 
 function tileState(t, cam) {
@@ -107,6 +122,7 @@ function renderWall() {
   setChip("#chip-det", dets.length > 0, dets.length ? `${Math.round(dets.reduce((a, b) => a + b, 0) / dets.length)} ms` : "off");
   setChip("#chip-bus", S.system.bus);
   renderSpot();
+  if (window.dashLive) window.dashLive();
   // posture
   const p = $("#posture"), occ = Object.keys(S.occupied).length, nnew = S.alarms.filter((a) => a.state === "NEW").length;
   p.className = "posture" + (occ ? " alarm" : nnew ? " pending" : "");
@@ -302,6 +318,7 @@ function apply(next) {
 
 async function start() {
   try { VISION = (await (await fetch("/api/config")).json()).vision_url.replace(/\/$/, ""); } catch {}
+  setView(store.get("tw-view", "wall"));
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");
   es.onmessage = (m) => apply(JSON.parse(m.data));

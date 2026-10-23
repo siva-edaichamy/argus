@@ -1,0 +1,269 @@
+// terriwatch dashboard (site summary -> camera drill-down) and the Ask panel. Uses helpers from app.js.
+"use strict";
+
+const D = { minutes: +store.get("tw-dash-min", 60) || 60, cam: null, timer: null, thumbs: null, busy: false };
+const fmtHM = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const fmtDayHM = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+const secs = (v) => v == null ? "—" : v < 60 ? `${v.toFixed(v < 10 ? 1 : 0)} s` : `${Math.floor(v / 60)} m ${Math.round(v % 60)} s`;
+const num = (v) => v == null ? "—" : Number(v).toLocaleString();
+const camName = (id) => (S.cameras.find((c) => c.cam === id) || {}).name || id;
+
+/* ---------- navigation ---------- */
+for (const b of $("#dash-window").children) {
+  b.onclick = () => { D.minutes = +b.dataset.min; store.set("tw-dash-min", D.minutes); loadDash(); };
+}
+$("#crumb-site").onclick = (e) => { e.preventDefault(); openCam(null); };
+
+function openCam(cam) {
+  D.cam = cam;
+  if (currentView !== "dash") setView("dash"); else loadDash();
+}
+
+window.dashShow = () => {
+  loadDash();
+  clearInterval(D.timer);
+  D.timer = setInterval(() => { if (!$("#dash").hidden) loadDash(true); }, 15000);
+  clearInterval(D.thumbs);
+  D.thumbs = setInterval(refreshThumbs, 2000);
+};
+
+async function loadDash(quiet) {
+  if (D.busy) return;
+  for (const b of $("#dash-window").children) b.classList.toggle("on", +b.dataset.min === D.minutes);
+  $("#crumb-cam").textContent = D.cam ? `${D.cam.replace("cam", "Cam ")} · ${camName(D.cam)}` : "";
+  $("#dash-title").textContent = D.cam ? camName(D.cam) : "Detection summary";
+  const body = $("#dash-body");
+  if (!quiet) body.innerHTML = `<div class="loading"><span class="thinking"><i></i><i></i><i></i></span> Querying Greenplum…</div>`;
+  D.busy = true;
+  try {
+    const r = await fetch(D.cam ? `/api/dash/camera/${D.cam}?minutes=${D.minutes}` : `/api/dash/summary?minutes=${D.minutes}`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const d = await r.json();
+    if (D.cam) renderCam(d); else renderSite(d);
+    $("#dash-updated").textContent = "Updated " + new Date().toLocaleTimeString([], { hour12: false });
+  } catch (e) {
+    if (!quiet) body.innerHTML = `<div class="loading">Couldn't load the dashboard: ${esc(e.message)}</div>`;
+  } finally { D.busy = false; }
+}
+
+/* ---------- charts (hand-rolled SVG: nothing to fetch at runtime) ---------- */
+function activityChart(tl) {
+  const W = 900, H = 220, L = 38, R = 38, T = 14, B = 26;
+  const b = tl.bucket_s * 1000, t0 = Math.floor(new Date(tl.window.since) / b) * b, t1 = new Date(tl.window.until).getTime();
+  const n = Math.max(1, Math.ceil((t1 - t0) / b));
+  const by = new Map(tl.series.map((p) => [Math.floor(new Date(p.t) / b) * b, p]));
+  const pts = Array.from({ length: n }, (_, i) => by.get(t0 + i * b) || { zone_entries: 0, people_seen: 0, alarms: 0 });
+  const maxE = Math.max(1, ...pts.map((p) => p.zone_entries)), maxS = Math.max(1, ...pts.map((p) => p.people_seen));
+  const bw = (W - L - R) / n, y = (v, m) => T + (H - T - B) * (1 - v / m);
+  let g = `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>`;
+  for (const f of [0.5, 1]) g += `<line class="axis" x1="${L}" x2="${W - R}" y1="${y(maxE * f, maxE)}" y2="${y(maxE * f, maxE)}" stroke-dasharray="3 4"/>
+      <text x="${L - 6}" y="${y(maxE * f, maxE) + 4}" text-anchor="end">${Math.round(maxE * f)}</text>
+      <text x="${W - R + 6}" y="${y(maxS * f, maxS) + 4}" fill="var(--seen)">${Math.round(maxS * f)}</text>`;
+  pts.forEach((p, i) => {
+    const x = L + i * bw, hgt = H - B - y(p.zone_entries, maxE);
+    const when = new Date(t0 + i * b);
+    g += `<rect class="col" x="${x + bw * 0.12}" y="${y(p.zone_entries, maxE)}" width="${bw * 0.76}" height="${Math.max(0, hgt)}" rx="2">
+      <title>${when.toLocaleString([], { hour12: false })}: ${p.zone_entries} zone entries, ${p.people_seen} people seen, ${p.alarms} alarms</title></rect>`;
+    if (p.alarms) g += `<circle class="alarm" cx="${x + bw / 2}" cy="${T + 2}" r="${Math.min(7, 3 + p.alarms)}"><title>${p.alarms} alarm(s)</title></circle>`;
+  });
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${L + i * bw + bw / 2},${y(p.people_seen, maxS)}`).join("");
+  if (pts.some((p) => p.people_seen)) g += `<path class="line" d="${line}"/>`;
+  const every = Math.ceil(n / 8), fmt = D.minutes > 1440 ? fmtDayHM : fmtHM;
+  for (let i = 0; i < n; i += every) g += `<text x="${L + i * bw + bw / 2}" y="${H - 8}" text-anchor="middle">${fmt(new Date(t0 + i * b))}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${g}</svg>`;
+}
+
+function sparkline(series, minutes) {
+  const b = (minutes <= 60 ? 300 : minutes <= 360 ? 900 : minutes <= 1440 ? 3600 : 21600) * 1000;
+  const now = Date.now(), n = Math.max(2, Math.ceil(minutes * 60000 / b)), t0 = Math.floor((now - minutes * 60000) / b) * b;
+  const by = new Map((series || []).map((p) => [Math.floor(new Date(p.t) / b) * b, p.n]));
+  const v = Array.from({ length: n }, (_, i) => by.get(t0 + i * b) || 0), m = Math.max(1, ...v);
+  const pts = v.map((x, i) => [i * 100 / (n - 1), 32 - 28 * x / m]);
+  const l = pts.map(([x, y], i) => `${i ? "L" : "M"}${x},${y}`).join("");
+  return `<svg class="spark" viewBox="0 0 100 34" preserveAspectRatio="none"><path class="a" d="${l}L100,34L0,34Z"/><path class="l" d="${l}" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function zonesSvg(cam) {
+  return `<svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none">${(cam.zones || []).filter((z) => z.id !== "z-all")
+    .map((z) => `<polygon points="${z.polygon.map(([x, y]) => `${x},${y}`).join(" ")}"/>`).join("")}</svg>`;
+}
+
+function kpi(label, value, note, cls = "") {
+  return `<div class="kpi ${cls}"><b>${value}</b><span>${label}</span>${note ? `<small>${note}</small>` : ""}</div>`;
+}
+
+function seenNote(w) {
+  const rec = w.people_seen_recorded_since;
+  return rec && new Date(rec) > new Date(w.since) ? `recorded since ${fmtHM(rec)}` : "";
+}
+
+/* ---------- site summary ---------- */
+function renderSite(d) {
+  const s = d.summary, t = s.totals, w = s.window;
+  const cams = S.cameras.length ? S.cameras : s.cameras.map((c) => ({ cam: c.cam_id, name: c.cam_name, zones: [] }));
+  const per = Object.fromEntries(s.cameras.map((c) => [c.cam_id, c]));
+  const maxE = Math.max(1, ...s.cameras.map((c) => c.zone_entries));
+  $("#dash-body").innerHTML = `
+    <div class="kpis">
+      ${kpi("People seen", num(t.people_seen), seenNote(w), "blue")}
+      ${kpi("Zone entries", num(t.zone_entries), `${num(t.people_in_zones)} people`)}
+      ${kpi("Alarms", num(t.alarms), `${num(t.unacknowledged)} unacknowledged`, t.unacknowledged ? "crit" : "")}
+      ${kpi("Cleared", num(t.cleared), "closed by an operator", "ok")}
+      ${kpi("Median time to acknowledge", secs(t.median_time_to_ack_s), "alarm raised → operator ack")}
+      ${kpi("Median alarm latency", secs(t.median_latency_s), "zone entry → console", "ok")}
+    </div>
+    <div class="dash-grid">
+      <div class="panel chart"><h3>Activity
+        <span class="legend"><span><i style="background:var(--dos-gold)"></i>zone entries</span><span><i style="background:var(--seen)"></i>people seen</span><span><i style="background:var(--crit);border-radius:50%"></i>alarms</span></span></h3>
+        ${activityChart(d.timeline)}</div>
+      <div class="panel"><h3>Zone entries by camera</h3><div class="rank">
+        ${cams.map((c) => { const x = per[c.cam] || { zone_entries: 0 }; return `<div class="r" data-cam="${c.cam}">
+          <span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>
+          <div><div style="font-size:12.5px;margin-bottom:4px">${esc(c.name)}</div><div class="track"><div class="fill" style="width:${100 * x.zone_entries / maxE}%"></div></div></div>
+          <span class="n">${num(x.zone_entries)}</span></div>`; }).join("")}
+      </div><p class="note">A zone entry is a person whose feet stay inside a protected zone for at least 1 s.</p></div>
+    </div>
+    <div class="camcards">
+      ${cams.map((c) => { const x = per[c.cam] || {}; return `<div class="camcard" data-cam="${c.cam}">
+        <div class="thumb"><img data-snap="${c.cam}" alt="">${zonesSvg(c)}<span class="state" data-state="${c.cam}">live</span></div>
+        <div class="body">
+          <div class="nm"><span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${esc(c.name)}<span class="mode ${c.mode === "ir" ? "ir" : ""}" style="margin-left:auto">${(c.mode || "").toUpperCase()}</span></div>
+          <div class="nums"><div><b>${num(x.people_seen || 0)}</b><span>people seen</span></div>
+            <div><b>${num(x.zone_entries || 0)}</b><span>zone entries</span></div>
+            <div><b>${num(x.alarms || 0)}</b><span>alarms</span></div></div>
+          ${sparkline(d.sparklines[c.cam], D.minutes)}
+        </div></div>`; }).join("")}
+    </div>`;
+  refreshThumbs();
+  window.dashLive();
+}
+
+function refreshThumbs() {
+  if ($("#dash").hidden || D.cam) return;
+  const t = Date.now();
+  for (const img of document.querySelectorAll("[data-snap]")) img.src = `${VISION}/cams/${img.dataset.snap}/snapshot.jpg?t=${t}`;
+}
+
+window.dashLive = () => {
+  if ($("#dash").hidden) return;
+  for (const el of document.querySelectorAll("[data-state]")) {
+    const c = S.cameras.find((x) => x.cam === el.dataset.state); if (!c) continue;
+    const lit = !!S.occupied[c.cam], seen = c.tracks > 0;
+    el.className = "state" + (lit ? " alarm" : seen ? " seen" : "");
+    el.textContent = c.state !== "live" ? c.state : lit ? "person in zone" : seen ? `${c.tracks} in view` : "live";
+  }
+  const t = $("#drill-tile"), c = t && S.cameras.find((x) => x.cam === D.cam);
+  if (t && c) tileState(t, c);
+};
+
+/* ---------- camera drill-down ---------- */
+function renderCam(d) {
+  const cam = S.cameras.find((c) => c.cam === D.cam);
+  const x = d.summary.cameras[0] || {}, w = d.summary.window;
+  const maxBand = Math.max(1, ...d.sizes.map((b) => b.people));
+  const keepTile = $("#drill-tile");
+  $("#dash-body").innerHTML = `
+    <div class="drill">
+      <div id="drill-tile-slot"></div>
+      <div class="drill-side">
+        <div class="kpis">
+          ${kpi("People seen", num(x.people_seen || 0), seenNote(w), "blue")}
+          ${kpi("Zone entries", num(x.zone_entries || 0), `${num(x.people_in_zones || 0)} people`)}
+          ${kpi("Alarms", num(x.alarms || 0), `${num(x.unacknowledged || 0)} unacknowledged`, x.unacknowledged ? "crit" : "")}
+          ${kpi("Median time visible", secs(x.median_visible_s), "per person tracked")}
+          ${kpi("Median time to ack", secs(x.median_time_to_ack_s))}
+          ${kpi("Last zone entry", x.last_entry ? fmtHM(x.last_entry) : "—")}
+        </div>
+        <div class="panel"><h3>Protected zones</h3>
+          <table class="tbl"><tr><th>Zone</th><th>Entries</th><th>People</th><th>Last</th><th>Median size</th></tr>
+          ${d.zones.map((z) => `<tr><td>${esc(z.zone_name)}</td><td class="m">${num(z.entries)}</td><td class="m">${num(z.people)}</td>
+            <td class="m">${fmtHM(z.last_entry)}</td><td class="m">${z.median_height_px} px</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}
+          </table></div>
+        <div class="panel"><h3>How big people appear <span class="legend">a proxy for distance</span></h3>
+          <div class="rank">${d.sizes.map((b) => `<div class="r" style="grid-template-columns:110px 1fr 40px;cursor:default"><span style="font-size:12.5px">${esc(b.band)}</span>
+            <div class="track"><div class="fill" style="width:${100 * b.people / maxBand}%;background:var(--seen)"></div></div><span class="n">${b.people}</span></div>`).join("")
+            || `<span class="muted" style="font-size:13px">No tracks recorded in this window.</span>`}</div></div>
+      </div>
+    </div>
+    <div class="panel chart" style="margin-bottom:14px"><h3>Activity on this camera
+      <span class="legend"><span><i style="background:var(--dos-gold)"></i>zone entries</span><span><i style="background:var(--seen)"></i>people seen</span><span><i style="background:var(--crit);border-radius:50%"></i>alarms</span></span></h3>
+      ${activityChart(d.timeline)}</div>
+    <div class="dash-grid" style="grid-template-columns:1fr 1fr">
+      <div class="panel"><h3>Alarms</h3><table class="tbl"><tr><th>Raised</th><th>State</th><th>Zone</th><th>People</th><th>To ack</th></tr>
+        ${d.alarms.map((a) => `<tr><td class="m">${fmtHM(a.raised_at)}</td><td><span class="pill ${a.state}">${a.state === "ACKNOWLEDGED" ? "ack" : a.state.toLowerCase()}</span></td>
+          <td>${esc((a.zones || []).join(", "))}</td><td class="m">${a.people ?? "—"}</td><td class="m">${secs(a.time_to_ack_s)}</td></tr>`).join("")
+          || `<tr><td colspan="5" class="muted">No alarms in this window.</td></tr>`}</table></div>
+      <div class="panel"><h3>Recent zone entries</h3><table class="tbl"><tr><th>Time</th><th>Zone</th><th>Track</th><th>Size</th><th>Conf.</th></tr>
+        ${d.entries.map((e) => `<tr><td class="m">${new Date(e.observed_at).toLocaleTimeString([], { hour12: false })}</td><td>${esc(e.zone_name)}</td>
+          <td class="m">${esc(e.track_id.split("-").pop())}</td><td class="m">${e.box_h_px} px</td><td class="m">${e.score.toFixed(2)}</td></tr>`).join("")
+          || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}</table>
+        <p class="note">Track numbers are anonymous and only meaningful within this camera.</p></div>
+    </div>`;
+  const slot = $("#drill-tile-slot");
+  if (keepTile && keepTile.dataset.cam === D.cam) slot.replaceWith(keepTile); // keep the live stream across refreshes
+  else if (cam) { const t = makeTile(cam, true); t.id = "drill-tile"; slot.replaceWith(t); }
+  window.dashLive();
+}
+
+document.addEventListener("click", (e) => {
+  const c = e.target.closest("#dash [data-cam]");
+  if (c && !e.target.closest("#drill-tile")) openCam(c.dataset.cam);
+});
+
+/* ---------- Ask ---------- */
+const askLog = $("#ask-log"), askHist = [];
+$("#ask-open").onclick = () => { $("#ask").hidden = false; $("#ask-input").focus(); };
+$("#ask-close").onclick = () => { $("#ask").hidden = true; };
+for (const b of $("#ask-sugg").children) b.onclick = () => sendAsk(b.textContent);
+$("#ask-form").onsubmit = (e) => { e.preventDefault(); const q = $("#ask-input").value.trim(); if (q) sendAsk(q); };
+fetch("/api/ask/config").then((r) => r.json()).then((c) => {
+  if (!c.enabled) { $("#ask-open").disabled = true; $("#ask-open").title = "Ask needs Greenplum and a language model"; }
+  $("#ask-model").textContent = `Read-only · ${c.model} on-prem · answers from recorded detections`;
+}).catch(() => {});
+
+function md(text) {
+  const lines = esc(text).split(/\n/);
+  let out = "", list = false;
+  for (const raw of lines) {
+    const l = raw.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\b(cam[1-9])\b/g, '<span class="camref" data-camref="$1">$1</span>');
+    const li = l.match(/^\s*[*\-•]\s+(.*)/);
+    if (li) { if (!list) { out += "<ul>"; list = true; } out += `<li>${li[1]}</li>`; continue; }
+    if (list) { out += "</ul>"; list = false; }
+    if (l.trim()) out += `<p>${l}</p>`;
+  }
+  return out + (list ? "</ul>" : "");
+}
+
+function stepLabel(s) {
+  const a = s.args || {}, bits = [a.cam_id, a.window_minutes && (a.window_minutes >= 60 ? `${a.window_minutes / 60} h` : `${a.window_minutes} min`), a.state].filter(Boolean);
+  return `${s.tool}${bits.length ? " · " + bits.join(" · ") : ""}`;
+}
+
+async function sendAsk(q) {
+  $("#ask-input").value = "";
+  $("#ask-sugg")?.remove();
+  askLog.appendChild(h("div", "msg user", esc(q)));
+  const bot = askLog.appendChild(h("div", "msg bot", `<span class="thinking"><i></i><i></i><i></i></span> <span class="muted">Checking the recorded detections…</span>`));
+  askLog.scrollTop = askLog.scrollHeight;
+  $("#ask-input").disabled = true;
+  try {
+    const r = await fetch("/api/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q, history: askHist, tz_offset_min: new Date().getTimezoneOffset() }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const d = await r.json();
+    bot.innerHTML = md(d.answer) + `<div class="steps">${d.steps.map((s) => `<span title="${s.ms} ms">${esc(stepLabel(s))}</span>`).join("")}
+      <em>${(d.ms / 1000).toFixed(1)} s</em></div>`;
+    askHist.push({ role: "user", content: q }, { role: "assistant", content: d.answer });
+  } catch (e) {
+    bot.classList.add("err");
+    bot.textContent = `Couldn't answer: ${e.message}`;
+  } finally {
+    $("#ask-input").disabled = false; $("#ask-input").focus();
+    askLog.scrollTop = askLog.scrollHeight;
+  }
+}
+
+askLog.addEventListener("click", (e) => {
+  const c = e.target.closest("[data-camref]");
+  if (c) openCam(c.dataset.camref);
+});

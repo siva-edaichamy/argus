@@ -4,11 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>terriwatch · Perimeter</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%235292C7'/%3E%3Ccircle cx='16' cy='15' r='4.5' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%23E0B624'/%3E%3Ccircle cx='16' cy='15' r='4.5' fill='%230A2240'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="ground"></div>
+<div class="ground"><svg class="skyline" viewBox="0 0 1600 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <!-- original silhouette: U.S. Capitol and the Washington Monument -->
+  <path d="M0 220V206h1600v14z"/>
+  <path d="M268 206 272 52l4-9 4 9 4 154z"/>
+  <path d="M470 206v-38h12v-8h86v-10h40v-6h70v-14h16l58-24 58 24h16v14h70v6h40v10h86v8h12v38z"/>
+  <path d="M726 128h148v-22H726zM738 106h124V82H738z"/>
+  <path d="M746 82c0-44 24-60 54-62 30 2 54 18 54 62z"/>
+  <path d="M792 22h16V8h-16zM797 8h6V0h-6z"/>
+  <g class="cols"><path d="M750 104h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4zm14 0h4V86h-4z"/></g>
+  <path d="M1180 206v-30h80v30zM1300 206v-20h46v20zM120 206v-24h70v24zM40 206v-14h50v14zM1420 206v-26h60v26z"/>
+</svg></div>
 
 <header class="bar">
   <div class="brand">
@@ -37,6 +47,7 @@
     <div class="seg" role="tablist" aria-label="Layout">
       <button id="view-wall" role="tab">Wall</button>
       <button id="view-split" role="tab">Split</button>
+      <button id="view-dash" role="tab">Dashboard</button>
     </div>
     <button class="icon-btn" id="btn-sound" title="Alert sound">
       <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
@@ -68,6 +79,46 @@
   </aside>
 </main>
 
+<section class="dash" id="dash" hidden aria-label="Detection dashboard">
+  <div class="dash-head">
+    <div>
+      <div class="crumbs"><a href="#" id="crumb-site">All cameras</a><span id="crumb-cam"></span></div>
+      <h1 id="dash-title">Detection summary</h1>
+    </div>
+    <div class="dash-tools">
+      <span class="muted" id="dash-updated"></span>
+      <div class="seg" id="dash-window">
+        <button data-min="60">1 h</button><button data-min="360">6 h</button><button data-min="1440">24 h</button><button data-min="10080">7 d</button>
+      </div>
+    </div>
+  </div>
+  <div id="dash-body"></div>
+</section>
+
+<button class="ask-fab" id="ask-open" title="Ask about the camera feeds">
+  <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg><span>Ask</span>
+</button>
+<aside class="ask" id="ask" hidden aria-label="Ask terriwatch">
+  <header>
+    <div><div class="ask-title">Ask terriwatch</div><div class="ask-sub" id="ask-model">Read-only · answers from recorded detections</div></div>
+    <button class="close" id="ask-close" aria-label="Close">×</button>
+  </header>
+  <div class="ask-log" id="ask-log">
+    <div class="ask-hello">Ask about what the cameras have seen. I answer from the recorded detections and never identify anyone.</div>
+    <div class="ask-sugg" id="ask-sugg">
+      <button>Which camera was busiest in the last hour?</button>
+      <button>Is anyone in a zone right now?</button>
+      <button>Any alarms not acknowledged yet?</button>
+      <button>When did activity peak on cam2 today?</button>
+      <button>How does the thermal camera compare with cam1 over the last 6 hours?</button>
+    </div>
+  </div>
+  <form class="ask-form" id="ask-form">
+    <input id="ask-input" autocomplete="off" placeholder="e.g. How many zone entries on cam1 since 18:00?">
+    <button class="btn primary" type="submit">Ask</button>
+  </form>
+</aside>
+
 <div class="toasts" id="toasts" aria-live="assertive"></div>
 
 <div class="modal" id="modal" hidden>
@@ -96,5 +147,6 @@
 </template>
 
 <script src="app.js"></script>
+<script src="dash.js"></script>
 </body>
 </html>
