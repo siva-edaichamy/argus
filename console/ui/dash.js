@@ -107,8 +107,8 @@ function renderSite(d) {
       ${kpi("People seen", num(t.people_seen), seenNote(w), "blue")}
       ${kpi("Zone entries", num(t.zone_entries), `${num(t.people_in_zones)} people`)}
       ${kpi("Alarms", num(t.alarms), `${num(t.unacknowledged)} unacknowledged`, t.unacknowledged ? "crit" : "")}
-      ${kpi("Cleared", num(t.cleared), "closed by an operator", "ok")}
-      ${kpi("Median time to acknowledge", secs(t.median_time_to_ack_s), "alarm raised → operator ack")}
+      ${kpi("Cleared", num(t.cleared), "closed by a security officer", "ok")}
+      ${kpi("Median time to acknowledge", secs(t.median_time_to_ack_s), "alarm raised → officer acknowledges")}
       ${kpi("Median alarm latency", secs(t.median_latency_s), "zone entry → console", "ok")}
     </div>
     <div class="dash-grid">

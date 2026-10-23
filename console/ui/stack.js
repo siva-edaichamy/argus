@@ -31,7 +31,7 @@ const BOXES = [
 ];
 // Boxes: id -> [x, y, w, kind, icon, title, subtitle, tech]. kind: hot = on the alert path, ai = inference.
 const NODES = {
-  op: [610, 12, 200, "hot", "user", "Security operator", "Makes every decision", "Web browser · HTTPS"],
+  op: [610, 12, 200, "hot", "user", "Security officer", "Makes every decision", "Web browser · HTTPS"],
   cam: [20, 430, 160, "hot", "cam", "Cameras", "Perimeter video", "Any RTSP camera"],
   pre: [262, 430, 160, "hot", "pre", "Motion Detector", "Skips still frames", "CPU · no model"],
   eye: [452, 430, 160, "hot", "eye", "Motion Analyzer", "Finds people in frames", "RF-DETR via Triton"],
@@ -122,7 +122,7 @@ function diagram() {
 function buildStack() {
   $("#stack").innerHTML = `
     <div class="stk-head"><div><h1>How Argus works</h1>
-      <p>From a camera frame to an operator alert in under a second, on VMware Cloud Foundation.</p></div></div>
+      <p>From a camera frame to a security officer's alert in under a second, on VMware Cloud Foundation.</p></div></div>
     <div class="arch-wrap">${diagram()}</div>
     <div class="stk-grid">
       <div class="panel"><h3>AI models</h3>
@@ -133,7 +133,7 @@ function buildStack() {
       <div class="stk-side">
         <div class="panel"><h3>Guardrails</h3>
           <ul class="never"><li>Never recognises faces or identifies anyone</li><li>No watchlist or identity database</li>
-            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the operator decides</li></ul></div>
+            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the security officer decides</li></ul></div>
         <div class="panel"><h3>Live record <span class="legend">Greenplum</span></h3>
           <div class="rec" id="rec"></div></div>
       </div>
