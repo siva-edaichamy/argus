@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>terriwatch · Perimeter</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%23E0B624'/%3E%3Ccircle cx='16' cy='15' r='4.5' fill='%230A2240'/%3E%3C/svg%3E">
+<title>Argus · Perimeter</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%23E0B624'/%3E%3Cpath d='M7.5 15.5c2.3-3.6 5.2-5.4 8.5-5.4s6.2 1.8 8.5 5.4c-2.3 3.6-5.2 5.4-8.5 5.4s-6.2-1.8-8.5-5.4z' fill='%230A2240'/%3E%3Ccircle cx='16' cy='15.5' r='2.9' fill='%23E0B624'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,10 +24,11 @@
   <div class="brand">
     <svg viewBox="0 0 32 32" class="mark" aria-hidden="true">
       <path d="M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z" />
-      <circle cx="16" cy="15" r="4.5" />
+      <path class="eye" d="M7.5 15.5c2.3-3.6 5.2-5.4 8.5-5.4s6.2 1.8 8.5 5.4c-2.3 3.6-5.2 5.4-8.5 5.4s-6.2-1.8-8.5-5.4z" />
+      <circle class="pupil" cx="16" cy="15.5" r="2.9" />
     </svg>
     <div>
-      <div class="name">terriwatch</div>
+      <div class="name">Argus</div>
       <div class="sub">Perimeter person detection · MEVA test range</div>
     </div>
   </div>
@@ -135,9 +136,9 @@
 <button class="ask-fab" id="ask-open" title="Ask about the camera feeds">
   <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg><span>Ask</span>
 </button>
-<aside class="ask" id="ask" hidden aria-label="Ask terriwatch">
+<aside class="ask" id="ask" hidden aria-label="Ask Argus">
   <header>
-    <div><div class="ask-title">Ask terriwatch</div><div class="ask-sub" id="ask-model">Read-only · answers from recorded detections</div></div>
+    <div><div class="ask-title">Ask Argus</div><div class="ask-sub" id="ask-model">Read-only · answers from recorded detections</div></div>
     <button class="close" id="ask-close" aria-label="Close">×</button>
   </header>
   <div class="ask-log" id="ask-log">

@@ -1,7 +1,7 @@
 [project]
 name = "tw-vision"
 version = "0.1.0"
-description = "terriwatch per-camera vision worker: ingest, track, zones, publish"
+description = "Argus per-camera vision worker: ingest, track, zones, publish"
 requires-python = ">=3.11"
 dependencies = [
     "av>=14",

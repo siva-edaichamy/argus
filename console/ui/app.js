@@ -1,4 +1,4 @@
-// terriwatch console. No framework, no network beyond tw-console and tw-vision.
+// Argus console. No framework, no network beyond tw-console and tw-vision.
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -140,7 +140,7 @@ function layoutTiles() {
   if (!spot) return;
   if (currentView === "grid") {
     for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.insertBefore(t, spot); }
-    wall.classList.remove("multi", "empty");
+    wall.classList.remove("multi", "no-active");
     return;
   }
   const active = S.cameras.filter(isActive), idle = S.cameras.filter((c) => !isActive(c));
@@ -157,7 +157,7 @@ function runStage(active) {
   const ids = active.map((c) => c.cam), lit = ids.filter((id) => S.occupied[id]);
   for (const id of lit) if (!stage.lit.has(id)) { stage.cam = id; stage.since = now; stage.pinUntil = now + 10000; } // new alarm: front now
   stage.lit = new Set(lit);
-  wall.classList.toggle("empty", !ids.length);
+  wall.classList.toggle("no-active", !ids.length);  // not "empty": that class is the queue placeholder
   // Two or more cameras in alarm: side by side. An alarm is never rotated off screen.
   const multi = lit.length >= 2;
   wall.classList.toggle("multi", multi);

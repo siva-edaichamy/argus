@@ -1,11 +1,13 @@
-# PLAN — terriwatch
+# PLAN — Argus
+
+> Renamed from *terriwatch* on 2026-10-23. Infrastructure keeps the original identifiers (CF space, Greenplum database, `tw` prefixes).
 
 **Status:** v3 draft, awaiting approval. No application code is written until the user approves this plan.
 **History:** v1 came from the sentinel-tdi planning session (`HANDOFF.md`). v2 added the user's answers. v3 (2026-10-22) moves the pipeline onto the Tanzu stack and adds the test-data and model findings.
 
 ## 1. What it is
 
-terriwatch is a perimeter-monitoring demo for a federal audience. It watches **5 analog camera feeds** and stays silent until a **person** enters a protected zone. Then it raises an alarm card that **describes** the person (clothing colour by day, luminance at night) and follows them **across cameras**. It never identifies anyone.
+Argus is a perimeter-monitoring demo for a federal audience. It watches **5 analog camera feeds** and stays silent until a **person** enters a protected zone. Then it raises an alarm card that **describes** the person (clothing colour by day, luminance at night) and follows them **across cameras**. It never identifies anyone.
 
 GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu Platform**: RabbitMQ, Spring Cloud Data Flow, GemFire, Greenplum and Tanzu Data Lake. It needs **no internet at runtime**.
 
@@ -117,7 +119,7 @@ GPU vision runs on an **NVIDIA A100** host. The event pipeline runs on **Tanzu P
 
 **Where each technology does real work:**
 
-| Tech | Role in terriwatch |
+| Tech | Role in Argus |
 |---|---|
 | **RabbitMQ** | The event bus between the edge and the platform. `tw.zone-events` as a **stream** (replayable, so "rerun last night's events" is a demo moment); `tw.alarms` for live fan-out to the console; ack/clear commands |
 | **SCDF** | The alarm pipeline as a visible, composable stream. Operators see it in the SCDF dashboard, and the describe step can be swapped (VLM A for VLM B) without touching the edge |

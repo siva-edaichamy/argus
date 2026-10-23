@@ -1,9 +1,11 @@
-# terriwatch — agent operating contract
+# Argus — agent operating contract
 ## Perimeter Person Detection | Air-gapped Open-Weight Vision Demo (Federal)
 
 Guidance for coding agents (Claude Code, Codex) in this repo. `PLAN.md` is the design record and `HANDOFF.md` is the original v1 planning handoff. This file is the operating contract.
 
 `CLAUDE.md` and `AGENTS.md` are **byte-identical**: Claude Code auto-loads the first, Codex reads the second. A pre-commit hook (`scripts/check_agent_doc_sync.sh`, installed by `sh scripts/install_hooks.sh` once per clone) refuses a commit where they differ. Edit one, then `cp CLAUDE.md AGENTS.md`.
+
+**Name:** the product is **Argus** (renamed from *terriwatch* on 2026-10-23). Infrastructure keeps the original identifiers, so don't rename them: the repo folder, CF space `terriwatch`, Greenplum database `terriwatch`, the `tw_*` schemas and roles, `tw.*` queues, `tw-*` apps and services, `TW_*` env vars and `%LOCALAPPDATA%\terriwatch`.
 
 **Division of labour:** Claude Code writes the code; Codex reviews and tests it. Review findings go back to the author as issues or notes, not as silent rewrites.
 
@@ -11,7 +13,7 @@ Guidance for coding agents (Claude Code, Codex) in this repo. `PLAN.md` is the d
 
 ## Project Purpose
 
-terriwatch watches 5 analog camera feeds on a perimeter and raises an alarm **only when a person is in a protected zone**. The alarm describes the person (clothing colour by day, luminance in IR) and follows them across cameras. **It never identifies anyone.** It runs on open-weight models on one NVIDIA A100, with no network at runtime.
+Argus watches 5 analog camera feeds on a perimeter and raises an alarm **only when a person is in a protected zone**. The alarm describes the person (clothing colour by day, luminance in IR) and follows them across cameras. **It never identifies anyone.** It runs on open-weight models on one NVIDIA A100, with no network at runtime.
 
 It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../lynx_eye` and `../fusion_int`.
 
@@ -82,7 +84,7 @@ terriwatch/
 - Config comes only from `config.yaml` and `.env`. Use type hints and `logging` (not `print`).
 - Every source (RTSP, file or V4L2) implements one `FrameSource` interface. Looped files must always work.
 - All timestamps are timezone-aware UTC (`TIMESTAMPTZ`). Time-window SQL uses a reference-timestamp helper, never `NOW()`, because MEVA is 2018 footage.
-- Greenplum: AO + zstd fact tables; `DISTRIBUTED BY` a natural key that's in every PK; no `STRING_AGG … LIMIT`; poll, don't use LISTEN/NOTIFY. Never `DROP` an object terriwatch didn't create.
+- Greenplum: AO + zstd fact tables; `DISTRIBUTED BY` a natural key that's in every PK; no `STRING_AGG … LIMIT`; poll, don't use LISTEN/NOTIFY. Never `DROP` an object Argus didn't create.
 - CF: bind services, don't hardcode them. Greenplum and the GenAI fallback are user-provided services. Creating spaces or services on the shared foundation needs the user's OK first.
 - Alarm before description. Nothing on the alarm path waits for the VLM.
 - Don't commit model weights, footage, clips, snapshots or `.env`.

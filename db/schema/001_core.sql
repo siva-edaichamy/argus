@@ -1,4 +1,4 @@
--- terriwatch core schema (Greenplum 7). Applied as tw_owner by db/apply.py. Idempotent; never DROPs.
+-- Argus core schema (database `terriwatch`, the original project name) (Greenplum 7). Applied as tw_owner by db/apply.py. Idempotent; never DROPs.
 -- Conventions: TIMESTAMPTZ UTC; AO+zstd for append-only facts; DISTRIBUTED BY a key inside every PK.
 
 -- Bronze: zone events exactly as tw-vision published them to RabbitMQ (tw.zone-events), via SCDF jdbc-sink.

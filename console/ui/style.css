@@ -1,4 +1,4 @@
-/* terriwatch console. Layout language from lynx_eye/prototype/lane7.html (glass cards, Barlow + IBM Plex Mono);
+/* Argus console. Layout language from lynx_eye/prototype/lane7.html (glass cards, Barlow + IBM Plex Mono);
    palette from the U.S. Department of State (ECA Design Guide): Dark Blue #0A2240 (Pantone 289 C) and
    Yellow #E0B624. Colours only: no seal or agency marks. Status tokens stay distinct from the gold. */
 
@@ -59,8 +59,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 12px; min-width: 260px; }
 .mark { width: 30px; height: 30px; }
 .mark path { fill: var(--dos-gold); }
-.mark circle { fill: var(--dos-blue); }
-.name { font-weight: 700; font-size: 20px; letter-spacing: .02em; }
+.mark .eye { fill: var(--dos-blue); }
+.mark .pupil { fill: var(--dos-gold); }
+.name { font-weight: 700; font-size: 21px; letter-spacing: .08em; text-transform: uppercase; }
 .sub { font-size: 12px; color: var(--on-ground-2); letter-spacing: .02em; }
 
 .posture { display: flex; align-items: center; gap: 10px; padding: 7px 16px; border-radius: 999px;
@@ -91,7 +92,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ---------- layout ---------- */
 .layout[hidden] { display: none; }
-.layout { height: calc(100% - 64px); display: grid; grid-template-columns: 250px 1fr 370px; gap: 16px; padding: 16px 18px 18px; }
+.layout { height: calc(100% - 64px); display: grid; grid-template-columns: 250px minmax(0, 1fr) 370px; gap: 16px; padding: 16px 18px 18px; }
 .pane-head { display: flex; align-items: baseline; gap: 10px; padding: 0 2px 8px; }
 .pane-head h2 { margin: 0; font-size: 13px; letter-spacing: .16em; text-transform: uppercase; font-weight: 700; color: var(--on-ground); }
 .pane-head .pane-sub { font-size: 12px; color: var(--on-ground-2); }
@@ -108,7 +109,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .strip-empty { padding: 30px 12px; text-align: center; font-size: 13px; color: var(--on-ground-2); border: 1px dashed var(--glass-line); border-radius: var(--r); }
 
 /* middle: active cameras. One at a time (carousel), or side by side when several are in alarm */
-.center { display: flex; flex-direction: column; min-height: 0; }
+.center { display: flex; flex-direction: column; min-height: 0; min-width: 0; width: 100%; }
 .wall { position: relative; flex: 1; min-height: 0; container-type: size; }
 .wall > .tile { position: absolute; inset: 0; margin: auto; width: min(100cqw, 100cqh * 704 / 540); height: auto; aspect-ratio: 704 / 540;
   opacity: 0; transform: translateX(40px) scale(.97); pointer-events: none; transition: opacity .6s ease, transform .6s ease; }
@@ -117,7 +118,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .wall.multi > .tile { position: relative; inset: auto; margin: 0; width: 100%; }
 .wall.multi > .tile:not(.front) { display: none; }
 .wall > .spot { position: absolute; inset: 0; display: none; }
-.wall.empty > .spot { display: flex; }
+.wall.no-active > .spot { display: flex; }
 .stage-bar { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding-top: 10px; min-height: 44px; }
 .stage-bar button { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 7px 7px;
   border-radius: 10px; border: 1px solid var(--glass-line); background: var(--glass-2); font-size: 13px; color: var(--on-ground-2); }
@@ -311,7 +312,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side .acts { display: flex; gap: 8px; margin-top: 14px; }
 .side .hedge { font-size: 12.5px; color: var(--on-ground-2); margin-top: 8px; line-height: 1.4; }
 
-@media (max-width: 1200px) { .layout { grid-template-columns: 190px 1fr 300px; } .chips { display: none; } }
+@media (max-width: 1200px) { .layout { grid-template-columns: 190px minmax(0, 1fr) 300px; } .chips { display: none; } }
 @media (max-width: 860px) { body { overflow: auto; } .layout, .layout.grid { grid-template-columns: 1fr; height: auto; }
   .wall { min-height: 60vh; } .layout.grid .wall > .tile { grid-column: auto !important; }
   .wall { grid-template-columns: 1fr 1fr; grid-template-rows: none; } .tile { aspect-ratio: 704/520; } .toast { width: 92vw; } }

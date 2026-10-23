@@ -1,4 +1,4 @@
-# RF-DETR Medium (Roboflow, Apache-2.0), COCO-91 classes; terriwatch keeps class 1 (person).
+# RF-DETR Medium (Roboflow, Apache-2.0), COCO-91 classes; Argus keeps class 1 (person).
 # Input: one raw RGB frame, uint8 NHWC, any resolution. Resize to 576 and ImageNet normalisation are
 # folded into the graph (inference/tools/add_preprocess.py), so clients send 1 MB at D1, not 4 MB of floats.
 # Outputs: dets = cxcywh normalised to the frame, labels = class logits.

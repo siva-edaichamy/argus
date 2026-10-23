@@ -1,4 +1,4 @@
-// terriwatch dashboard (site summary -> camera drill-down) and the Ask panel. Uses helpers from app.js.
+// Argus dashboard (site summary -> camera drill-down) and the Ask panel. Uses helpers from app.js.
 "use strict";
 
 const D = { minutes: +store.get("tw-dash-min", 60) || 60, cam: null, timer: null, thumbs: null, busy: false };

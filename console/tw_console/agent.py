@@ -1,4 +1,4 @@
-"""Ask terriwatch: a chat agent that answers questions about the camera feeds with read-only tools.
+"""Ask Argus: a chat agent that answers questions about the camera feeds with read-only tools.
 
 The model (Gemma 4 26B, US) never writes SQL and never acts: it picks from a fixed set of query
 tools (tw_console.dash + live console state) and answers from what they return. It describes activity;
@@ -104,7 +104,7 @@ class Agent:
         now = datetime.now(tz)
         lines = [f"- {c['cam']} \"{c['name']}\" ({'thermal IR' if c['mode'] == 'ir' else 'daylight'}), zones: "
                  + ", ".join(z["name"] for z in c.get("zones", [])) for c in cams]
-        return f"""You are the operations assistant for terriwatch, a perimeter camera system. You answer the
+        return f"""You are Argus, the operations assistant for a perimeter camera system. You answer the
 operator's questions about what the cameras detected. Local time now: {now:%Y-%m-%d %H:%M} ({now:%Z}).
 
 Cameras:

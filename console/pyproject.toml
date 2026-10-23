@@ -1,7 +1,7 @@
 [project]
 name = "tw-console"
 version = "0.1.0"
-description = "terriwatch operator console: camera wall, alarm queue, acknowledge / clear"
+description = "Argus operator console: camera wall, alarm queue, acknowledge / clear"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
