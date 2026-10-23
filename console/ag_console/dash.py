@@ -1,6 +1,6 @@
 """Activity queries over Greenplum, shared by the dashboard API and the Ask agent's tools.
 
-Windows are relative to tw_silver.ref_ts() (newest recorded event), never now(): replayed or
+Windows are relative to ag_silver.ref_ts() (newest recorded event), never now(): replayed or
 dated footage must still read correctly. Every function is read-only and returns plain JSON.
 """
 
@@ -12,7 +12,7 @@ from datetime import datetime
 from .db import pool
 
 WIN = "r.ref - make_interval(mins => :minutes::int)"
-REF = "WITH r AS (SELECT tw_silver.ref_ts() AS ref)"
+REF = "WITH r AS (SELECT ag_silver.ref_ts() AS ref)"
 
 
 def bucket_for(minutes: int) -> int:
@@ -33,7 +33,7 @@ def _cam(cam_id: str | None) -> str:
 
 def window(minutes: int) -> dict:
     r = pool.rows(f"{REF} SELECT {WIN} AS since, r.ref AS until FROM r", minutes=minutes)[0]
-    cov = pool.rows("SELECT min(first_seen) AS t FROM tw_silver.track")[0]["t"]
+    cov = pool.rows("SELECT min(first_seen) AS t FROM ag_silver.track")[0]["t"]
     return {"minutes": minutes, "since": _iso(r["since"]), "until": _iso(r["until"]),
             # people-seen counts only exist from when track summaries started being recorded
             "people_seen_recorded_since": _iso(cov)}
@@ -44,18 +44,18 @@ def summary(minutes: int = 60, cam_id: str | None = None) -> dict:
     entries = pool.rows(f"""{REF}
         SELECT cam_id, max(cam_name) AS cam_name, count(*) AS zone_entries,
                count(DISTINCT track_id) AS people_in_zones, max(observed_at) AS last_entry
-        FROM tw_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
+        FROM ag_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
     seen = pool.rows(f"""{REF}
         SELECT cam_id, count(*) AS people_seen,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM last_seen - first_seen)) AS median_visible_s
-        FROM tw_silver.track, r WHERE last_seen > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
+        FROM ag_silver.track, r WHERE last_seen > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
     alarms = pool.rows(f"""{REF}
         SELECT cam_id, count(*) AS alarms,
                count(*) FILTER (WHERE state = 'NEW') AS unacknowledged,
                count(*) FILTER (WHERE state = 'CLEARED') AS cleared,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY time_to_ack_s) AS median_time_to_ack_s,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_s) AS median_latency_s
-        FROM tw_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
+        FROM ag_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)} GROUP BY cam_id""", **p)
     cams: dict[str, dict] = {}
     for rows in (entries, seen, alarms):
         for r in _clean(rows):
@@ -68,7 +68,7 @@ def summary(minutes: int = 60, cam_id: str | None = None) -> dict:
     overall = _clean(pool.rows(f"""{REF}
         SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY time_to_ack_s) AS median_time_to_ack_s,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_s) AS median_latency_s
-        FROM tw_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)}""", **p))[0]
+        FROM ag_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)}""", **p))[0]
     return {"window": window(minutes), "totals": tot | overall,
             "cameras": sorted(cams.values(), key=lambda c: c["cam_id"])}
 
@@ -79,11 +79,11 @@ def timeline(minutes: int = 60, cam_id: str | None = None, bucket_s: int | None 
     bucket = "to_timestamp(floor(extract(epoch FROM {c}) / :b::int) * :b::int)"
     rows = pool.rows(f"""{REF},
         e AS (SELECT {bucket.format(c='observed_at')} AS t, count(*) AS zone_entries
-              FROM tw_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)} GROUP BY 1),
+              FROM ag_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)} GROUP BY 1),
         s AS (SELECT {bucket.format(c='last_seen')} AS t, count(*) AS people_seen
-              FROM tw_silver.track, r WHERE last_seen > {WIN} {_cam(cam_id)} GROUP BY 1),
+              FROM ag_silver.track, r WHERE last_seen > {WIN} {_cam(cam_id)} GROUP BY 1),
         a AS (SELECT {bucket.format(c='raised_at')} AS t, count(*) AS alarms
-              FROM tw_silver.alarm, r WHERE raised_at > {WIN} {_cam(cam_id)} GROUP BY 1)
+              FROM ag_silver.alarm, r WHERE raised_at > {WIN} {_cam(cam_id)} GROUP BY 1)
         SELECT coalesce(e.t, s.t, a.t) AS t, coalesce(zone_entries, 0) AS zone_entries,
                coalesce(people_seen, 0) AS people_seen, coalesce(alarms, 0) AS alarms
         FROM e FULL JOIN s ON s.t = e.t FULL JOIN a ON a.t = coalesce(e.t, s.t)
@@ -96,7 +96,7 @@ def sparklines(minutes: int = 60) -> dict[str, list[dict]]:
     b = bucket_for(minutes)
     rows = pool.rows(f"""{REF}
         SELECT cam_id, to_timestamp(floor(extract(epoch FROM observed_at) / :b::int) * :b::int) AS t, count(*) AS n
-        FROM tw_gold.zone_entry, r WHERE observed_at > {WIN} GROUP BY 1, 2 ORDER BY 1, 2""", minutes=minutes, b=b)
+        FROM ag_gold.zone_entry, r WHERE observed_at > {WIN} GROUP BY 1, 2 ORDER BY 1, 2""", minutes=minutes, b=b)
     out: dict[str, list[dict]] = {}
     for r in _clean(rows):
         out.setdefault(r["cam_id"], []).append({"t": r["t"], "n": r["n"]})
@@ -114,7 +114,7 @@ def zones(cam_id: str, minutes: int = 60) -> list[dict]:
         SELECT zone_id, max(zone_name) AS zone_name, count(*) AS entries, count(DISTINCT track_id) AS people,
                min(observed_at) AS first_entry, max(observed_at) AS last_entry,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY box_h_px) AS median_height_px
-        FROM tw_gold.zone_entry, r WHERE cam_id = :cam AND observed_at > {WIN}
+        FROM ag_gold.zone_entry, r WHERE cam_id = :cam AND observed_at > {WIN}
         GROUP BY zone_id ORDER BY entries DESC""", cam=cam_id, minutes=minutes))
 
 
@@ -124,7 +124,7 @@ def sizes(cam_id: str, minutes: int = 60) -> list[dict]:
         SELECT CASE WHEN max_box_h_px < 30 THEN '<30 px (far)' WHEN max_box_h_px < 60 THEN '30-60 px'
                     WHEN max_box_h_px < 120 THEN '60-120 px' ELSE '120+ px (near)' END AS band,
                min(max_box_h_px) AS lo, count(*) AS people
-        FROM tw_silver.track, r WHERE cam_id = :cam AND last_seen > {WIN}
+        FROM ag_silver.track, r WHERE cam_id = :cam AND last_seen > {WIN}
         GROUP BY 1 ORDER BY 2""", cam=cam_id, minutes=minutes))
 
 
@@ -134,7 +134,7 @@ def alarms(minutes: int = 60, cam_id: str | None = None, state: str | None = Non
     return _clean(pool.rows(f"""{REF}
         SELECT alarm_id, cam_id, cam_name, zones, people, state, raised_at, acked_at, acked_by, cleared_at,
                latency_s, time_to_ack_s, time_to_clear_s, score
-        FROM tw_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)}
+        FROM ag_gold.alarm_response, r WHERE raised_at > {WIN} {_cam(cam_id)}
         {"AND state = :state" if state else ""}
         ORDER BY raised_at DESC LIMIT :limit::int""", **p))
 
@@ -143,7 +143,7 @@ def entries(cam_id: str | None = None, minutes: int = 60, limit: int = 30) -> li
     p = {"minutes": minutes, "limit": min(int(limit), 200), **({"cam": cam_id} if cam_id else {})}
     return _clean(pool.rows(f"""{REF}
         SELECT observed_at, cam_id, zone_name, track_id, box_h_px, score, mode
-        FROM tw_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)}
+        FROM ag_gold.zone_entry, r WHERE observed_at > {WIN} {_cam(cam_id)}
         ORDER BY observed_at DESC LIMIT :limit::int""", **p))
 
 

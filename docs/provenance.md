@@ -17,7 +17,7 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 
 ## Re-ID models evaluated (2026-10-23, `eval/reid_results.md`)
 
-Evaluation only: none of these is in the runtime path yet. Files and SHA-256 sums are in `%LOCALAPPDATA%/terriwatch/models/reid/*/SHA256SUMS`.
+Evaluation only: none of these is in the runtime path yet. Files and SHA-256 sums are in `%LOCALAPPDATA%/argus/models/reid/*/SHA256SUMS`.
 
 | Model | Maker / origin | Code licence | Weights | Source | Status |
 |---|---|---|---|---|---|
@@ -39,9 +39,9 @@ Evaluation only: none of these is in the runtime path yet. Files and SHA-256 sum
 |---|---|---|---|
 | NVIDIA Triton Inference Server | A100 | BSD-3 | inference only, no app logic |
 | Ollama | A100 | MIT | VLM serving |
-| MediaMTX v1.21.1 | Tanzu Platform (tw-cams); dev RTSP test (`deploy/local/mediamtx-test.yml`) | MIT | looped RTSP. Windows build verified by GitHub sha256 digest |
+| MediaMTX v1.21.1 | Tanzu Platform (ag-cams); dev RTSP test (`deploy/local/mediamtx-test.yml`) | MIT | looped RTSP. Windows build verified by GitHub sha256 digest |
 | RabbitMQ, SCDF, Spring Boot / Cloud Stream | Tanzu Platform | MPL-2.0 / Apache-2.0 | Tanzu service tiles |
-| PyAV / opencv-python wheels | tw-vision | BSD / Apache-2.0, **bundled FFmpeg is LGPL** | decode only. LGPL dynamic linking: flag for legal review |
-| FastAPI, Uvicorn, pika, python-dotenv | tw-console, tw-vision | MIT / BSD-3 / BSD-3 / BSD-3 | |
-| Barlow, IBM Plex Mono fonts | tw-console (`ui/vendor/fonts`, checksummed) | SIL OFL 1.1 | vendored woff2; OFL texts alongside. OFL is a font licence, not Apache/MIT/BSD: flag for review |
+| PyAV / opencv-python wheels | ag-vision | BSD / Apache-2.0, **bundled FFmpeg is LGPL** | decode only. LGPL dynamic linking: flag for legal review |
+| FastAPI, Uvicorn, pika, python-dotenv | ag-console, ag-vision | MIT / BSD-3 / BSD-3 / BSD-3 | |
+| Barlow, IBM Plex Mono fonts | ag-console (`ui/vendor/fonts`, checksummed) | SIL OFL 1.1 | vendored woff2; OFL texts alongside. OFL is a font licence, not Apache/MIT/BSD: flag for review |
 | PyAV `libx264` | dev-time transcode in `eval/fetch_meva.py` | GPL | **not shipped**: only the transcoded footage is used at runtime |

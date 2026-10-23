@@ -1,6 +1,6 @@
 """CPU motion prefilter: skip the GPU on frames where nothing in the picture changed.
 
-Off unless TW_PREFILTER=on (or `prefilter: on` on a camera). No model: the frame is shrunk to about
+Off unless AG_PREFILTER=on (or `prefilter: on` on a camera). No model: the frame is shrunk to about
 160 px of green channel (a luminance proxy), compared with a slowly learned background, and the
 changed pixels are counted. It only ever removes GPU work, never an alarm decision:
 
@@ -37,14 +37,14 @@ class PrefilterSettings:
     @classmethod
     def from_env(cls) -> PrefilterSettings:
         e = os.environ.get
-        return cls(int(e("TW_PREFILTER_WIDTH", cls.width)), float(e("TW_PREFILTER_THRESHOLD", cls.threshold)),
-                   int(e("TW_PREFILTER_MIN_PIXELS", cls.min_pixels)),
-                   float(e("TW_PREFILTER_HEARTBEAT_S", cls.heartbeat_s)), float(e("TW_PREFILTER_LEARN", cls.learn)),
-                   float(e("TW_PREFILTER_MARGIN", cls.margin)))
+        return cls(int(e("AG_PREFILTER_WIDTH", cls.width)), float(e("AG_PREFILTER_THRESHOLD", cls.threshold)),
+                   int(e("AG_PREFILTER_MIN_PIXELS", cls.min_pixels)),
+                   float(e("AG_PREFILTER_HEARTBEAT_S", cls.heartbeat_s)), float(e("AG_PREFILTER_LEARN", cls.learn)),
+                   float(e("AG_PREFILTER_MARGIN", cls.margin)))
 
 
 def enabled_by_env() -> bool:
-    return os.environ.get("TW_PREFILTER", "off").strip().lower() in ("on", "1", "true", "yes")
+    return os.environ.get("AG_PREFILTER", "off").strip().lower() in ("on", "1", "true", "yes")
 
 
 class MotionPrefilter:

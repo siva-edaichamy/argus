@@ -4,7 +4,7 @@
 
 Spreads the simulated cameras over processes of --per-proc cameras each (as CF spreads them over
 instances), samples GPU and Triton while they run, and appends one JSON line per scenario to
-%LOCALAPPDATA%/terriwatch/loadtest/results.jsonl. Stop the live tw-vision first, or it shares the GPU.
+%LOCALAPPDATA%/argus/loadtest/results.jsonl. Stop the live ag-vision first, or it shares the GPU.
 A camera "keeps up" when it delivers at least 90% of its target frame rate.
 """
 
@@ -24,7 +24,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BASE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "terriwatch"
+BASE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "argus"
 CLIPS = {
     "d1": [str(BASE / "footage" / "loops" / f"cam{i}.mp4") for i in range(1, 6)],  # 704x480, 15 fps
     "2k": [str(BASE / "footage" / "loadtest" / "cam2k.mp4")],                       # 2560x1440, 15 fps
@@ -56,7 +56,7 @@ def triton_cpu() -> float | None:
     """CPU cores used by the Triton container (inside WSL)."""
     try:
         r = subprocess.run(["wsl.exe", "-d", "Ubuntu", "--", "docker", "stats", "--no-stream", "--format",
-                            "{{.CPUPerc}}", "tw-triton"], capture_output=True, text=True, timeout=30)
+                            "{{.CPUPerc}}", "ag-triton"], capture_output=True, text=True, timeout=30)
         return round(float(r.stdout.strip().rstrip("%")) / 100, 2)
     except Exception:
         return None

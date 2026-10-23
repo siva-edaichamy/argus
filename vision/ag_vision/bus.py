@@ -1,11 +1,11 @@
 """RabbitMQ publishing. Events only, never video.
 
 Topology (declared idempotently):
-  exchange  tw.events (topic)
-    zone.<cam>    -> stream queue tw.zone-events   (replayable; SCDF and Greenplum read it)
-    track.<cam>   -> stream queue tw.tracks        (one summary per person tracked, at track end)
-    health.<cam>  -> classic queue tw.camera-health (latest-state, 1 min TTL)
-    config.zones  -> stream queue tw.config        (zone configuration from the console; read from "last")
+  exchange  ag.events (topic)
+    zone.<cam>    -> stream queue ag.zone-events   (replayable; SCDF and Greenplum read it)
+    track.<cam>   -> stream queue ag.tracks        (one summary per person tracked, at track end)
+    health.<cam>  -> classic queue ag.camera-health (latest-state, 1 min TTL)
+    config.zones  -> stream queue ag.config        (zone configuration from the console; read from "last")
 """
 
 from __future__ import annotations
@@ -18,20 +18,20 @@ import threading
 import pika
 
 log = logging.getLogger(__name__)
-EXCHANGE = "tw.events"
+EXCHANGE = "ag.events"
 
 
 def declare(ch) -> None:
     ch.exchange_declare(EXCHANGE, "topic", durable=True)
-    ch.queue_declare("tw.zone-events", durable=True,
+    ch.queue_declare("ag.zone-events", durable=True,
                      arguments={"x-queue-type": "stream", "x-max-age": "7D"})
-    ch.queue_bind("tw.zone-events", EXCHANGE, "zone.#")
-    ch.queue_declare("tw.tracks", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
-    ch.queue_bind("tw.tracks", EXCHANGE, "track.#")
-    ch.queue_declare("tw.config", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
-    ch.queue_bind("tw.config", EXCHANGE, "config.#")
-    ch.queue_declare("tw.camera-health", durable=True, arguments={"x-message-ttl": 60_000})
-    ch.queue_bind("tw.camera-health", EXCHANGE, "health.#")
+    ch.queue_bind("ag.zone-events", EXCHANGE, "zone.#")
+    ch.queue_declare("ag.tracks", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
+    ch.queue_bind("ag.tracks", EXCHANGE, "track.#")
+    ch.queue_declare("ag.config", durable=True, arguments={"x-queue-type": "stream", "x-max-age": "7D"})
+    ch.queue_bind("ag.config", EXCHANGE, "config.#")
+    ch.queue_declare("ag.camera-health", durable=True, arguments={"x-message-ttl": 60_000})
+    ch.queue_bind("ag.camera-health", EXCHANGE, "health.#")
 
 
 class Publisher:
@@ -43,7 +43,7 @@ class Publisher:
         if uri:
             threading.Thread(target=self._run, name="publisher", daemon=True).start()
         else:
-            log.warning("no RabbitMQ configured (TW_RABBIT_URI / VCAP_SERVICES); events are dropped")
+            log.warning("no RabbitMQ configured (AG_RABBIT_URI / VCAP_SERVICES); events are dropped")
 
     def publish(self, routing_key: str, body: dict) -> None:
         if self._uri:
@@ -95,8 +95,8 @@ class ConfigListener(threading.Thread):
                     except Exception as e:  # a bad config must never take the cameras down
                         log.warning("ignoring zone config: %s", e)
 
-                ch.basic_consume("tw.config", on, arguments={"x-stream-offset": "last"})
-                log.info("listening for zone config on tw.config")
+                ch.basic_consume("ag.config", on, arguments={"x-stream-offset": "last"})
+                log.info("listening for zone config on ag.config")
                 ch.start_consuming()
             except Exception as e:
                 log.warning("config listener: %s; reconnecting", e)

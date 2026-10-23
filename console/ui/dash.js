@@ -1,7 +1,7 @@
 // Argus dashboard (site summary -> camera drill-down) and the Ask panel. Uses helpers from app.js.
 "use strict";
 
-const D = { minutes: +store.get("tw-dash-min", 60) || 60, cam: null, timer: null, thumbs: null, busy: false };
+const D = { minutes: +store.get("ag-dash-min", 60) || 60, cam: null, timer: null, thumbs: null, busy: false };
 const fmtHM = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 const fmtDayHM = (iso) => new Date(iso).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 const secs = (v) => v == null ? "—" : v < 60 ? `${v.toFixed(v < 10 ? 1 : 0)} s` : `${Math.floor(v / 60)} m ${Math.round(v % 60)} s`;
@@ -10,7 +10,7 @@ const camName = (id) => (S.cameras.find((c) => c.cam === id) || {}).name || id;
 
 /* ---------- navigation ---------- */
 for (const b of $("#dash-window").children) {
-  b.onclick = () => { D.minutes = +b.dataset.min; store.set("tw-dash-min", D.minutes); loadDash(); };
+  b.onclick = () => { D.minutes = +b.dataset.min; store.set("ag-dash-min", D.minutes); loadDash(); };
 }
 $("#crumb-site").onclick = (e) => { e.preventDefault(); openCam(null); };
 

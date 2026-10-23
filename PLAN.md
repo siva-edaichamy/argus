@@ -23,10 +23,10 @@ Argus is a perimeter-monitoring demo for an agency under the **U.S. Department o
 | Model origin | US first, UK/EU second, **never PRC-origin** | Federal customer |
 | Platform | RabbitMQ, SCDF, Tanzu Platform, Tanzu Data Lake, Greenplum, GemFire wherever there's a choice | It's a Tanzu demo, so each piece does real work |
 | Where logic runs | **All processing on Tanzu Platform.** The GPU host is an inference appliance only (Triton and the language-model server) | Clean split. The GPU host carries no app code |
-| Vision app | `tw-vision`: one instance per camera (decode, prefilter, detect, track, zones, publish) | Scales by instance; one camera's failure stays its own |
+| Vision app | `ag-vision`: one instance per camera (decode, prefilter, detect, track, zones, publish) | Scales by instance; one camera's failure stays its own |
 | Event bus | RabbitMQ **stream queues** over AMQP 0.9.1. **Video never goes over the bus**, only events | Replayable ("rerun last night"); the bus stays small |
-| Record and analysis | Greenplum medallion (`tw_bronze` → `tw_silver` → `tw_gold`). The analysis runs in the database | Compute goes to the data |
-| Pipeline | SCDF stream (Java 21 / Spring Cloud Stream) with prebuilt `jdbc-sink`. `tw_console.devsink` stands in until the foundation is reachable | Visible, composable pipeline |
+| Record and analysis | Greenplum medallion (`ag_bronze` → `ag_silver` → `ag_gold`). The analysis runs in the database | Compute goes to the data |
+| Pipeline | SCDF stream (Java 21 / Spring Cloud Stream) with prebuilt `jdbc-sink`. `ag_console.devsink` stands in until the foundation is reachable | Visible, composable pipeline |
 | Hot state | GemFire for open alarms, live tracks and the re-ID gallery (time-limited). In memory until the tile is installed | Behind an interface, so the swap is a binding |
 | Language model | **One** read-only chat agent ("Ask") over the recorded detections. It picks from fixed query tools and never writes SQL, acts on alarms or identifies anyone. A clothing description once per track (planned). Never on the alarm path | Useful, safe, honest. No multi-agent system |
 | Cameras | Any RTSP camera (per-camera `source: rtsp`, URL in `.env`). Files loop for test footage. Wide frames are scaled down | One code path for simulated and real cameras |
@@ -54,11 +54,11 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
                    Argus Console: wall, alarms, dashboard, zones, Ask, Stack (relays camera frames to browsers)
                        │ zone events, tracks                          ▲ alarm decisions, zone config
                        ▼                                              │
-                   Tanzu RabbitMQ  tw.zone-events · tw.tracks · tw.alarm-events · tw.config (streams)
+                   Tanzu RabbitMQ  ag.zone-events · ag.tracks · ag.alarm-events · ag.config (streams)
                        ▼
                    Tanzu Data Intelligence
                      Data Flow (SCDF): rabbit ─▶ alarm / describe / correlate processors ─▶ jdbc-sink
-                     Greenplum: tw_bronze → tw_silver → tw_gold (analysis, audit, Ask queries)
+                     Greenplum: ag_bronze → ag_silver → ag_gold (analysis, audit, Ask queries)
                      GemFire: open alarms, live tracks, re-ID gallery (time-limited)
                      Tanzu Data Lake: long-term archive, through Greenplum PXF
                    VCF Private AI Foundation with NVIDIA:
@@ -66,7 +66,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 ```
 
 **Dev today:**
-- tw-vision and tw-console run on the workstation, and Triton runs in WSL on its RTX 5070 Ti.
+- ag-vision and ag-console run on the workstation, and Triton runs in WSL on its RTX 5070 Ti.
 - RabbitMQ (on the foundation) and Greenplum are live.
 - `devsink` stands in for SCDF. Ask uses an Ollama host.
 - GemFire and the Data Lake are not built.
@@ -114,7 +114,7 @@ For a customer site, the honest next step is a model bake-off and walking-time c
 | # | Scope | State |
 |---|---|---|
 | M0 | Repo, MEVA fetch, provenance, Greenplum schemas, foundation services | done |
-| M1 | Looped cameras, tw-vision ingest, console wall, camera health, RTSP cameras | done |
+| M1 | Looped cameras, ag-vision ingest, console wall, camera health, RTSP cameras | done |
 | M2 | Detect → track → zones → RabbitMQ → alarms → console; record in Greenplum; zone editor and policies; dashboard; Ask; Stack | done (devsink in place of SCDF) |
 | M4 | **Cross-camera following** on cam6 → cam7: OSNet-AIN fingerprint at track end from the full-resolution crop; matching limited by camera layout and walking time; one incident across cameras; gallery expiring with the incident | **next** |
 | M3 | Clothing description card (Gemma vision), IR luminance hedging, snapshots and clips; FA/h and recall in Greenplum against MEVA ground truth | after M4 |
@@ -130,7 +130,7 @@ For a customer site, the honest next step is a model bake-off and walking-time c
 | The foundation stays unreachable from the workstation | Dev mode keeps the whole demo running locally against the live RabbitMQ and Greenplum |
 | The GemFire tile is late | In-memory stores behind the same interfaces |
 | The GenAI proxy can't take images | Bind a direct Ollama service as a user-provided service |
-| Shared links can't reach tw-vision | The console relays camera frames. Viewers outside the machine get 3 fps |
+| Shared links can't reach ag-vision | The console relays camera frames. Viewers outside the machine get 3 fps |
 | Tunnel bandwidth caps (ngrok) | Remote frame rate is reduced; a full wall at 10 fps is 5–7 MB/s per viewer |
 | WSL or gRPC stalls in dev | Keep-alive session, one channel per camera with its own connection, own deadlines, warm-up |
 

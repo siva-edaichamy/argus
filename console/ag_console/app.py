@@ -1,9 +1,9 @@
-"""tw-console: camera wall + alarm queue for the operator.
+"""ag-console: camera wall + alarm queue for the operator.
 
-    uv run uvicorn tw_console.app:app --port 8095
+    uv run uvicorn ag_console.app:app --port 8095
 
-Env: TW_RABBIT_URI (or a bound p.rabbitmq on CF), TW_VISION_URL (default http://127.0.0.1:8090).
-The browser pulls MJPEG straight from tw-vision; this process serves state over SSE.
+Env: AG_RABBIT_URI (or a bound p.rabbitmq on CF), AG_VISION_URL (default http://127.0.0.1:8090).
+The browser pulls MJPEG straight from ag-vision; this process serves state over SSE.
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ log = logging.getLogger(__name__)
 
 publisher: Publisher | None = None
 book = AlarmBook(on_change=lambda action, rec: publisher and publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec))
-VISION_URL = os.environ.get("TW_VISION_URL", "http://127.0.0.1:8090")
+VISION_URL = os.environ.get("AG_VISION_URL", "http://127.0.0.1:8090")
 cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" highlight
 consumer: EventConsumer | None = None
 
 
 def _rabbit_uri() -> str | None:
-    if uri := os.environ.get("TW_RABBIT_URI"):
+    if uri := os.environ.get("AG_RABBIT_URI"):
         return uri
     for svcs in json.loads(os.environ.get("VCAP_SERVICES", "{}")).values():
         for svc in svcs:
@@ -58,13 +58,13 @@ ACTOR = "operator@console"  # no sign-in in the demo; the audit trail records th
 
 
 def _zones_boot() -> None:
-    """Seed zones from tw-vision's current ones on first run, then publish the stored config so tw-vision
+    """Seed zones from ag-vision's current ones on first run, then publish the stored config so ag-vision
     runs what Greenplum holds (also after a console restart)."""
     while not cams.cams:
         threading.Event().wait(1)
     try:
         if zone_store.seed(cams.cams):
-            log.info("seeded zones from tw-vision")
+            log.info("seeded zones from ag-vision")
         cfg = zone_store.publish()
         log.info("published zone config v%s", cfg["version"])
     except Exception as e:
@@ -94,7 +94,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="tw-console", lifespan=lifespan)
+app = FastAPI(title="ag-console", lifespan=lifespan)
 
 
 def _state() -> dict:
@@ -106,8 +106,8 @@ def _state() -> dict:
 
 @app.get("/api/config")
 def config() -> dict:
-    # The browser gets video from the console, never from tw-vision directly: a viewer elsewhere (ngrok,
-    # a CF route) can't reach tw-vision's address, and on CF the console is the only route anyway.
+    # The browser gets video from the console, never from ag-vision directly: a viewer elsewhere (ngrok,
+    # a CF route) can't reach ag-vision's address, and on CF the console is the only route anyway.
     return {"vision_url": "/api"}
 
 
@@ -118,7 +118,7 @@ FRAME_TTL_S = 0.05  # viewers of one camera share a frame fetched in the last 50
 
 @app.get("/api/cams/{cam}/snapshot.jpg")
 def cam_frame(cam: str) -> Response:
-    """The newest annotated frame of a camera, relayed from tw-vision."""
+    """The newest annotated frame of a camera, relayed from ag-vision."""
     if cam not in {c["cam"] for c in cams.cams}:  # only known cameras: the id goes into a URL
         raise HTTPException(404, f"unknown camera {cam}")
     now = time.monotonic()
@@ -129,7 +129,7 @@ def cam_frame(cam: str) -> Response:
             with urllib.request.urlopen(f"{VISION_URL.rstrip('/')}/cams/{cam}/snapshot.jpg", timeout=3) as r:
                 hit = (now, r.read())
         except Exception as e:
-            raise HTTPException(503, f"no frame from tw-vision: {e.__class__.__name__}")
+            raise HTTPException(503, f"no frame from ag-vision: {e.__class__.__name__}")
         with _frames_lock:
             _frames[cam] = hit
     return Response(hit[1], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -223,12 +223,12 @@ def stack() -> dict:
     import time as _t
     if pool.configured and _t.monotonic() - _stack_cache["at"] > 10:
         try:
-            r = pool.rows("""SELECT (SELECT count(*) FROM tw_bronze.zone_event) AS zone_events,
-                                    (SELECT count(*) FROM tw_silver.track) AS tracks,
-                                    (SELECT count(*) FROM tw_silver.alarm) AS alarms,
-                                    (SELECT count(*) FROM tw_silver.alarm_audit) + (SELECT count(*) FROM tw_silver.zone_audit) AS audit,
-                                    (SELECT count(*) FROM tw_silver.zone WHERE NOT retired) AS zones,
-                                    (SELECT count(*) FROM tw_silver.zone_policy WHERE NOT retired) AS policies""")[0]
+            r = pool.rows("""SELECT (SELECT count(*) FROM ag_bronze.zone_event) AS zone_events,
+                                    (SELECT count(*) FROM ag_silver.track) AS tracks,
+                                    (SELECT count(*) FROM ag_silver.alarm) AS alarms,
+                                    (SELECT count(*) FROM ag_silver.alarm_audit) + (SELECT count(*) FROM ag_silver.zone_audit) AS audit,
+                                    (SELECT count(*) FROM ag_silver.zone WHERE NOT retired) AS zones,
+                                    (SELECT count(*) FROM ag_silver.zone_policy WHERE NOT retired) AS policies""")[0]
             _stack_cache.update(at=_t.monotonic(), rows=r)
         except Exception as e:
             log.warning("stack counts: %s", e)

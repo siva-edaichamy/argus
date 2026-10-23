@@ -1,9 +1,9 @@
 """Ask Argus: a chat agent that answers questions about the camera feeds with read-only tools.
 
 The model (Gemma 4 26B, US) never writes SQL and never acts: it picks from a fixed set of query
-tools (tw_console.dash + live console state) and answers from what they return. It describes activity;
-it never identifies anyone. OpenAI-compatible endpoint: the Tanzu GenAI proxy (bound `tw-vlm`) or,
-in dev, Ollama directly (TW_LLM_BASE_URL).
+tools (ag_console.dash + live console state) and answers from what they return. It describes activity;
+it never identifies anyone. OpenAI-compatible endpoint: the Tanzu GenAI proxy (bound `ag-vlm`) or,
+in dev, Ollama directly (AG_LLM_BASE_URL).
 """
 
 from __future__ import annotations
@@ -23,16 +23,16 @@ MAX_STEPS = 6
 
 
 def llm_config() -> dict:
-    reasoning = os.environ.get("TW_LLM_REASONING", "none")  # none | low | medium | high | "" (don't send)
+    reasoning = os.environ.get("AG_LLM_REASONING", "none")  # none | low | medium | high | "" (don't send)
     for svcs in json.loads(os.environ.get("VCAP_SERVICES", "{}")).values():
         for svc in svcs:
             if "genai" in svc.get("tags", []) or svc.get("label") in ("genai", "ai-models"):
                 c = svc["credentials"]
                 ep = c.get("endpoint", c)
                 return {"base": ep["api_base"].rstrip("/"), "key": ep.get("api_key"),
-                        "model": c.get("model_name") or os.environ.get("TW_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
-    return {"base": os.environ.get("TW_LLM_BASE_URL", "").rstrip("/"), "key": os.environ.get("TW_LLM_API_KEY"),
-            "model": os.environ.get("TW_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
+                        "model": c.get("model_name") or os.environ.get("AG_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
+    return {"base": os.environ.get("AG_LLM_BASE_URL", "").rstrip("/"), "key": os.environ.get("AG_LLM_API_KEY"),
+            "model": os.environ.get("AG_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
 
 
 def _chat(cfg: dict, messages: list[dict], tools: list[dict]) -> dict:

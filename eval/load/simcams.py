@@ -1,4 +1,4 @@
-"""One load-test process: K simulated cameras running the real tw-vision worker code.
+"""One load-test process: K simulated cameras running the real ag-vision worker code.
 
 Each camera is a real CameraWorker (decode, Triton call, tracking, zones, wall JPEG) on a looped file.
 The bus is a null publisher, so load-test events never reach RabbitMQ or Greenplum. Prints one JSON
@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "vision"))
 
 import av  # noqa: E402
 
-from tw_vision import worker as W  # noqa: E402
-from tw_vision.bus import Publisher  # noqa: E402
-from tw_vision import config  # noqa: E402
-from tw_vision.config import Camera  # noqa: E402
-from tw_vision.prefilter import MotionPrefilter, PrefilterSettings  # noqa: E402
-from tw_vision.zones import FULL_FRAME  # noqa: E402
-from tw_vision.detect import Detector  # noqa: E402
+from ag_vision import worker as W  # noqa: E402
+from ag_vision.bus import Publisher  # noqa: E402
+from ag_vision import config  # noqa: E402
+from ag_vision.config import Camera  # noqa: E402
+from ag_vision.prefilter import MotionPrefilter, PrefilterSettings  # noqa: E402
+from ag_vision.zones import FULL_FRAME  # noqa: E402
+from ag_vision.detect import Detector  # noqa: E402
 
 
 class TimedDetector(Detector):
@@ -81,7 +81,7 @@ def main() -> None:
     ap.add_argument("--warmup", type=float, default=20)
     ap.add_argument("--window", type=float, default=40)
     ap.add_argument("--triton", default="127.0.0.1:8001")
-    ap.add_argument("--prefilter", action="store_true", help="CPU motion prefilter on (TW_PREFILTER_* tune it)")
+    ap.add_argument("--prefilter", action="store_true", help="CPU motion prefilter on (AG_PREFILTER_* tune it)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.WARNING)
 

@@ -1,11 +1,11 @@
-"""Print zone events from the tw.zone-events stream, one line each; optionally save the VLM crops.
+"""Print zone events from the ag.zone-events stream, one line each; optionally save the VLM crops.
 
     python tools/tail_events.py                 # new events only, until Ctrl+C
     python tools/tail_events.py --from first    # replay the stream from the start (7-day retention)
     python tools/tail_events.py --crops DIR     # also write each enter event's crop as DIR/<track>.jpg
     python tools/tail_events.py --json          # full event JSON instead of one line
 
-Reads TW_RABBIT_URI from the repo .env. Read-only: a stream consumer never removes messages.
+Reads AG_RABBIT_URI from the repo .env. Read-only: a stream consumer never removes messages.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ def main() -> None:
     ap.add_argument("--json", action="store_true", help="print full events")
     ap.add_argument("--cam", help="only this camera, e.g. cam1")
     a = ap.parse_args()
-    uri = os.environ.get("TW_RABBIT_URI") or sys.exit("TW_RABBIT_URI not set (repo .env)")
+    uri = os.environ.get("AG_RABBIT_URI") or sys.exit("AG_RABBIT_URI not set (repo .env)")
     if a.crops:
         a.crops.mkdir(parents=True, exist_ok=True)
 
@@ -52,7 +52,7 @@ def main() -> None:
                   f"  {ev['zone_id']:<8}  h={ev['box_h_px']:>5}px  score={ev['score']:.2f}"
                   f"  dwell={ev['dwell_s']:>5}s{'  +crop' if crop else ''}", flush=True)
 
-    ch.basic_consume("tw.zone-events", on, arguments={"x-stream-offset": a.offset})
+    ch.basic_consume("ag.zone-events", on, arguments={"x-stream-offset": a.offset})
     try:
         ch.start_consuming()
     except KeyboardInterrupt:

@@ -1,11 +1,11 @@
 """Fetch the MEVA clips and annotations for the five simulated cameras.
 
 Downloads anonymously from the public MEVA bucket, transcodes each camera to a
-D1 H.264 loop (``<cam>.mp4``) for tw-cams, and keeps the original annotations
+D1 H.264 loop (``<cam>.mp4``) for ag-cams, and keeps the original annotations
 as ground truth for the Gold evaluation tables.
 
-Footage stays outside the repo (and outside OneDrive): ``TW_FOOTAGE_DIR``,
-default ``%LOCALAPPDATA%/terriwatch/footage`` or ``~/.cache/terriwatch/footage``.
+Footage stays outside the repo (and outside OneDrive): ``AG_FOOTAGE_DIR``,
+default ``%LOCALAPPDATA%/argus/footage`` or ``~/.cache/argus/footage``.
 
 MEVA is (c) Kitware Inc. and IARPA, licensed CC-BY-4.0.
 
@@ -31,10 +31,10 @@ HERE = Path(__file__).resolve().parent
 
 
 def footage_dir() -> Path:
-    if env := os.environ.get("TW_FOOTAGE_DIR"):
+    if env := os.environ.get("AG_FOOTAGE_DIR"):
         return Path(env)
     base = os.environ.get("LOCALAPPDATA")
-    return Path(base, "terriwatch", "footage") if base else Path.home() / ".cache" / "terriwatch" / "footage"
+    return Path(base, "argus", "footage") if base else Path.home() / ".cache" / "argus" / "footage"
 
 
 def list_keys(bucket: str, prefix: str) -> list[str]:

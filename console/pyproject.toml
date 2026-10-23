@@ -1,5 +1,5 @@
 [project]
-name = "tw-console"
+name = "ag-console"
 version = "0.1.0"
 description = "Argus operator console: camera wall, alarm queue, acknowledge / clear"
 requires-python = ">=3.11"
@@ -16,4 +16,4 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["tw_console"]
+packages = ["ag_console"]

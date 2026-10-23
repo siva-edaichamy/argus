@@ -1,5 +1,5 @@
 // Zone editor: draw areas, tripwires and exclusions per camera; edit shared policies; apply a policy
-// to many cameras. Saves to tw-console (Greenplum, audited), which publishes to tw-vision live.
+// to many cameras. Saves to ag-console (Greenplum, audited), which publishes to ag-vision live.
 "use strict";
 
 const Z = { data: null, cam: null, sel: null, draft: null, mode: "select", drawing: [], policySel: null, msg: "", poll: null };
@@ -39,7 +39,7 @@ function renderCams() {
     const n = camZones(c.cam).length, applied = Z.data?.applied?.[c.cam] === cfgV;
     return `<button class="zed-cam ${c.cam === Z.cam ? "on" : ""}" data-zcam="${c.cam}">
       <div class="th"><img src="${VISION}/cams/${c.cam}/snapshot.jpg?t=${Date.now()}" alt=""><svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none">${zoneMarkup(camZones(c.cam).filter((z) => z.enabled))}</svg></div>
-      <div class="nm"><span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${n} zone${n === 1 ? "" : "s"}<small title="${applied ? "running in tw-vision" : "waiting for tw-vision"}">${applied ? "✓ live" : "…"}</small></div>
+      <div class="nm"><span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${n} zone${n === 1 ? "" : "s"}<small title="${applied ? "running in ag-vision" : "waiting for ag-vision"}">${applied ? "✓ live" : "…"}</small></div>
     </button>`;
   }).join("");
 }
@@ -273,7 +273,7 @@ function renderAudit() {
   const a = Z.data?.audit || [];
   $("#zed-audit").innerHTML = `<h3>Recent changes</h3><div class="alog">${a.slice(0, 12).map((x) => `<div><span class="at">${fmtHM(x.at)}</span>
     <span>${esc(x.action)} ${esc(x.entity)} <b>${esc(x.after?.name || x.entity_id)}</b> · ${esc(x.actor)}</span></div>`).join("") || `<span class="note">No changes yet.</span>`}</div>
-    <p class="note">Every change is kept in Greenplum (tw_silver.zone_audit) and cannot be edited.</p>`;
+    <p class="note">Every change is kept in Greenplum (ag_silver.zone_audit) and cannot be edited.</p>`;
 }
 
 function renderStatus() {

@@ -1,9 +1,9 @@
--- Argus core schema (database `terriwatch`, the original project name) (Greenplum 7). Applied as tw_owner by db/apply.py. Idempotent; never DROPs.
+-- Argus core schema (database `terriwatch`) (Greenplum 7). Applied as tw_owner by db/apply.py. Idempotent; never DROPs.
 -- Conventions: TIMESTAMPTZ UTC; AO+zstd for append-only facts; DISTRIBUTED BY a key inside every PK.
 
--- Bronze: zone events exactly as tw-vision published them to RabbitMQ (tw.zone-events), via SCDF jdbc-sink.
-CREATE TABLE IF NOT EXISTS tw_bronze.zone_event (
-    event_id     TEXT        NOT NULL,          -- uuid from tw-vision
+-- Bronze: zone events exactly as ag-vision published them to RabbitMQ (ag.zone-events), via SCDF jdbc-sink.
+CREATE TABLE IF NOT EXISTS ag_bronze.zone_event (
+    event_id     TEXT        NOT NULL,          -- uuid from ag-vision
     cam_id       TEXT        NOT NULL,
     track_id     TEXT        NOT NULL,          -- <cam>-<seq>, stable within one camera
     event_type   TEXT        NOT NULL,          -- enter | dwell | exit
@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS tw_bronze.zone_event (
 ) WITH (appendoptimized=true, compresstype=zstd, compresslevel=3)
   DISTRIBUTED BY (event_id);
 
-CREATE TABLE IF NOT EXISTS tw_bronze.camera_health (
+CREATE TABLE IF NOT EXISTS ag_bronze.camera_health (
     cam_id       TEXT        NOT NULL,
     reported_at  TIMESTAMPTZ NOT NULL,
     state        TEXT        NOT NULL,          -- live | stale | connecting
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS tw_bronze.camera_health (
   DISTRIBUTED BY (cam_id);
 
 -- Silver: one row per track and per alarm; the alarm lifecycle; append-only audit.
-CREATE TABLE IF NOT EXISTS tw_silver.track (
+CREATE TABLE IF NOT EXISTS ag_silver.track (
     track_id      TEXT        NOT NULL PRIMARY KEY,
     cam_id        TEXT        NOT NULL,
     first_seen    TIMESTAMPTZ NOT NULL,
@@ -34,10 +34,10 @@ CREATE TABLE IF NOT EXISTS tw_silver.track (
     max_box_h_px  REAL,
     mode          TEXT        NOT NULL,         -- eo | ir
     attributes    JSONB,                        -- VLM description; colour 'unknown' in IR
-    incident_id   TEXT                          -- set by tw-correlate (M4)
+    incident_id   TEXT                          -- set by ag-correlate (M4)
 ) DISTRIBUTED BY (track_id);
 
-CREATE TABLE IF NOT EXISTS tw_silver.alarm (
+CREATE TABLE IF NOT EXISTS ag_silver.alarm (
     alarm_id     TEXT        NOT NULL PRIMARY KEY,
     track_id     TEXT        NOT NULL,
     cam_id       TEXT        NOT NULL,
@@ -52,7 +52,7 @@ CREATE TABLE IF NOT EXISTS tw_silver.alarm (
     description  JSONB
 ) DISTRIBUTED BY (alarm_id);
 
-CREATE TABLE IF NOT EXISTS tw_silver.alarm_audit (
+CREATE TABLE IF NOT EXISTS ag_silver.alarm_audit (
     audit_id   TEXT        NOT NULL,
     alarm_id   TEXT        NOT NULL,
     action     TEXT        NOT NULL,            -- raised | described | acknowledged | cleared
@@ -63,29 +63,29 @@ CREATE TABLE IF NOT EXISTS tw_silver.alarm_audit (
   DISTRIBUTED BY (alarm_id);
 
 -- The audit trail is append-only for the app role, whatever the schema default privileges say.
-REVOKE UPDATE, DELETE, TRUNCATE ON tw_silver.alarm_audit FROM tw_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON ag_silver.alarm_audit FROM tw_app;
 
 -- MEVA footage is from 2018: time windows use the newest observed event, never now().
-CREATE OR REPLACE FUNCTION tw_silver.ref_ts() RETURNS TIMESTAMPTZ
+CREATE OR REPLACE FUNCTION ag_silver.ref_ts() RETURNS TIMESTAMPTZ
 LANGUAGE sql STABLE AS $$
-    SELECT COALESCE(max(observed_at), now()) FROM tw_bronze.zone_event
+    SELECT COALESCE(max(observed_at), now()) FROM ag_bronze.zone_event
 $$;
 
 -- Gold: false alarms per camera-hour (primary KPI), from operator dispositions.
-CREATE OR REPLACE VIEW tw_gold.fa_hourly AS
+CREATE OR REPLACE VIEW ag_gold.fa_hourly AS
 SELECT cam_id,
        date_trunc('hour', raised_at)                         AS hour,
        count(*)                                              AS alarms,
        count(*) FILTER (WHERE disposition = 'false_alarm')   AS false_alarms
-FROM tw_silver.alarm
+FROM ag_silver.alarm
 GROUP BY 1, 2;
 
 -- Gold: alarm latency, zone entry -> console.
-CREATE OR REPLACE VIEW tw_gold.alarm_latency AS
+CREATE OR REPLACE VIEW ag_gold.alarm_latency AS
 SELECT cam_id, alarm_id, raised_at,
        extract(epoch FROM published_at - raised_at)          AS latency_s
-FROM tw_silver.alarm
+FROM ag_silver.alarm
 WHERE published_at IS NOT NULL;
 
-GRANT SELECT ON tw_gold.fa_hourly, tw_gold.alarm_latency TO tw_app;
-GRANT EXECUTE ON FUNCTION tw_silver.ref_ts() TO tw_app;
+GRANT SELECT ON ag_gold.fa_hourly, ag_gold.alarm_latency TO tw_app;
+GRANT EXECUTE ON FUNCTION ag_silver.ref_ts() TO tw_app;

@@ -4,14 +4,14 @@ Run 2026-10-22 on the dev workstation: one **RTX 5070 Ti** (16 GB), an Intel Cor
 
 ## How it was measured
 
-`eval/load/run_load.py` starts N simulated cameras. Each one runs the **real tw-vision worker code**: decode, Triton call, tracking, zones, wall JPEG. They loop either MEVA footage or a 2K clip.
+`eval/load/run_load.py` starts N simulated cameras. Each one runs the **real ag-vision worker code**: decode, Triton call, tracking, zones, wall JPEG. They loop either MEVA footage or a 2K clip.
 
 - Cameras are spread over processes the way Tanzu Platform spreads them over instances.
 - The bus is a null publisher, so no load-test event reaches RabbitMQ or Greenplum.
 - Each scenario warms up for 20–60 s, then measures for 40 s.
 - GPU use comes from `nvidia-smi`; Triton queue and compute times come from Triton's metrics.
 - A camera "keeps up" when it delivers at least 90% of its target frame rate.
-- Raw rows are in `%LOCALAPPDATA%/terriwatch/loadtest/results.jsonl` (not committed).
+- Raw rows are in `%LOCALAPPDATA%/argus/loadtest/results.jsonl` (not committed).
 
 Model as built: RF-DETR Medium, ONNX Runtime with TensorRT FP16, two copies on the GPU, one frame per call (no batching).
 
@@ -35,7 +35,7 @@ Model as built: RF-DETR Medium, ONNX Runtime with TensorRT FP16, two copies on t
 | Cameras | Sent to GPU as | Delivered fps (mean) | Keeping up | GPU frames/s | Vision CPU cores | Notes |
 |---|---|---|---|---|---|---|
 | 10 | full 2K frame (code before this test) | 0.08 | 0% | ~0 | — | 12 s round trips, timeouts: **broken** |
-| 10 | scaled to 1024×576 | 4.99 | 100% | 50 | 1.73 | now the default (`TW_MAX_WIDTH`) |
+| 10 | scaled to 1024×576 | 4.99 | 100% | 50 | 1.73 | now the default (`AG_MAX_WIDTH`) |
 | 25 | scaled to 1024×576 | 4.99 | 100% | 125 | 5.66 | GPU 53% busy |
 | 45 | scaled to 1024×576 | 3.80 | 0% | 171 | 9.92 | GPU server queue builds |
 
@@ -48,8 +48,8 @@ Model as built: RF-DETR Medium, ONNX Runtime with TensorRT FP16, two copies on t
    - 2K: about 0.23 core, because every 15 fps frame has to be decoded to pick out 5.
 
    Triton itself uses about 0.007–0.01 core per frame/s. Each vision process uses about 280 MB of RAM.
-4. **Python needs one camera per process for 2K.** Five 2K cameras in one process were held to one core by Python's GIL and fell behind. The production design (one tw-vision instance per camera on Tanzu Platform) avoids this.
-5. **Full-size 2K frames broke the pipeline.** That is fixed: frames wider than `TW_MAX_WIDTH` (default 1024) are now scaled down while decoding. The detector resizes to 576 anyway, so no detection detail is lost.
+4. **Python needs one camera per process for 2K.** Five 2K cameras in one process were held to one core by Python's GIL and fell behind. The production design (one ag-vision instance per camera on Tanzu Platform) avoids this.
+5. **Full-size 2K frames broke the pipeline.** That is fixed: frames wider than `AG_MAX_WIDTH` (default 1024) are now scaled down while decoding. The detector resizes to 576 anyway, so no detection detail is lost.
 6. **Network to the GPU becomes the next issue at scale.** A raw 1024×576 frame is 1.7 MB, so one camera at 5 fps sends about **69 Mbit/s** to the inference appliance. The same frame as a JPEG (q90) is about 128 KB, around 5 Mbit/s. Beyond a few dozen cameras over a real network, send JPEG and decode it on the GPU (nvJPEG or DALI).
 
 ## Sizing estimate
@@ -91,12 +91,12 @@ Camera bitrates assume 4 Mbit/s per 2K stream (our clip). Real cameras range abo
 | 5 fps instead of the dev default of 10 | 2× cameras per GPU (measured above) | config |
 | Send JPEG, decode on the GPU | ~13× less network; lets the GPU sit on another host at scale | moderate |
 | Dynamic batching (re-export the model with a batch dimension) | usually a large throughput gain for detectors: `MEASURE` | moderate |
-| CPU motion prefilter | built, `TW_PREFILTER=on`: measured below | done |
+| CPU motion prefilter | built, `AG_PREFILTER=on`: measured below | done |
 | Smaller RF-DETR (Small or Nano, also Apache-2.0) | faster but less accurate at range: `MEASURE` recall first | low |
 
-## CPU motion prefilter (`TW_PREFILTER=on`)
+## CPU motion prefilter (`AG_PREFILTER=on`)
 
-Run 2026-10-23. Off by default; turn it on for every camera with `TW_PREFILTER=on`, or per camera with `prefilter: on|off` in `cameras.yaml`.
+Run 2026-10-23. Off by default; turn it on for every camera with `AG_PREFILTER=on`, or per camera with `prefilter: on|off` in `cameras.yaml`.
 
 **How it works.** Each frame is shrunk to about 160 px, compared with a slowly learned background, and the changed pixels are counted. There is no model, and it costs about **1 ms of CPU per frame**.
 

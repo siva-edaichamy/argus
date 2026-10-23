@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-time setup, run by a human inside WSL Ubuntu (it needs sudo):
-#   wsl -d Ubuntu -- bash /mnt/c/Users/sivae/OneDrive/Documents/GitHub/terriwatch/deploy/local/setup_wsl_gpu_docker.sh
+#   wsl -d Ubuntu -- bash /mnt/c/Users/sivae/OneDrive/Documents/GitHub/argus/deploy/local/setup_wsl_gpu_docker.sh
 # Installs Docker Engine and the NVIDIA Container Toolkit so Triton can use this machine's GPU.
 # Stand-in for the lab A100 until that host is assigned. Separate from Rancher Desktop's engine.
 set -euo pipefail

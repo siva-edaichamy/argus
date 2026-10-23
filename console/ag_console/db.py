@@ -54,7 +54,7 @@ class Pool:
         try:
             c = self._idle.get_nowait()
         except queue.Empty:
-            c = pg8000.native.Connection(**self.params, timeout=30, application_name="tw-console")
+            c = pg8000.native.Connection(**self.params, timeout=30, application_name="ag-console")
             c.run("SET TIME ZONE 'UTC'")  # the browser formats local time
         ok = False
         try:

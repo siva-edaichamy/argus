@@ -20,7 +20,7 @@ PERSON = 1  # COCO-91 category id
 # Every frame is sent at the model's own input size. The graph resizes to 576x576 anyway, and Triton's
 # TensorRT engine is rebuilt whenever it sees a new frame size: with 704x480 and 1280x720 cameras mixed,
 # calls stalled behind rebuilds and the gRPC client wedged (2026-10-23). One size: no rebuilds, ~1 MB a call.
-SEND = int(os.environ.get("TW_DET_SIZE", "576"))  # 0 = send frames as they are
+SEND = int(os.environ.get("AG_DET_SIZE", "576"))  # 0 = send frames as they are
 
 
 @dataclass(frozen=True)

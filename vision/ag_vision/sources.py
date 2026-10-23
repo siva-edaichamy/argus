@@ -1,4 +1,4 @@
-"""Frame sources behind one interface: looped files (dev, demo fallback) and RTSP (tw-cams, DVR).
+"""Frame sources behind one interface: looped files (dev, demo fallback) and RTSP (ag-cams, DVR).
 
 Both yield ``(captured_at_utc, rgb ndarray)`` sampled down to ``fps``. Files are paced to
 real time and loop forever; RTSP reconnects with backoff.
@@ -21,7 +21,7 @@ Frame = tuple[datetime, np.ndarray]
 # Frames wider than this are scaled down as they are converted to RGB. The detector resizes to 576 anyway,
 # and a raw 2K frame is 11 MB per Triton call: in the 2026-10-22 load test 2K cameras sent as-is timed
 # out (12 s round trips), while the same cameras scaled to 1024 ran at full rate. eval/load/RESULTS.md.
-MAX_WIDTH = int(os.environ.get("TW_MAX_WIDTH", "1024"))
+MAX_WIDTH = int(os.environ.get("AG_MAX_WIDTH", "1024"))
 
 
 def safe(url: str) -> str:

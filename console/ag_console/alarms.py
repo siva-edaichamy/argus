@@ -1,6 +1,6 @@
 """Zone events -> operator alarms. One open alarm per camera; people who enter while it is open join it.
 
-This is the logic `tw-alarm` (SCDF, Java) will own once the stream is built, with GemFire as the
+This is the logic `ag-alarm` (SCDF, Java) will own once the stream is built, with GemFire as the
 store. Until then it runs in the console process and lives in memory (lost on restart).
 
 Lifecycle: NEW (raised on the first `enter`) -> ACKNOWLEDGED -> CLEARED, both operator actions.
@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-TRACK_TTL_S = 300  # an `exit` lost in transit (e.g. tw-vision restart) must not keep a camera lit forever
+TRACK_TTL_S = 300  # an `exit` lost in transit (e.g. ag-vision restart) must not keep a camera lit forever
 
 
 def _ts(s: str) -> datetime:

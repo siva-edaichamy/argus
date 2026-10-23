@@ -1,4 +1,4 @@
-"""Background inputs: zone events from the RabbitMQ stream, camera status from tw-vision."""
+"""Background inputs: zone events from the RabbitMQ stream, camera status from ag-vision."""
 
 from __future__ import annotations
 
@@ -13,21 +13,21 @@ import pika
 from .alarms import AlarmBook
 
 log = logging.getLogger(__name__)
-EXCHANGE = "tw.events"
-STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match tw-vision's declarations
+EXCHANGE = "ag.events"
+STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match ag-vision's declarations
 
 
 def declare(ch) -> None:
-    """Every stream the console touches. Idempotent; arguments match tw_vision.bus."""
+    """Every stream the console touches. Idempotent; arguments match ag_vision.bus."""
     ch.exchange_declare(EXCHANGE, "topic", durable=True)
-    for q, key in (("tw.zone-events", "zone.#"), ("tw.tracks", "track.#"), ("tw.alarm-events", "alarm.#"),
-                     ("tw.config", "config.#")):
+    for q, key in (("ag.zone-events", "zone.#"), ("ag.tracks", "track.#"), ("ag.alarm-events", "alarm.#"),
+                     ("ag.config", "config.#")):
         ch.queue_declare(q, durable=True, arguments=STREAM_ARGS)
         ch.queue_bind(q, EXCHANGE, key)
 
 
 class Publisher(threading.Thread):
-    """Alarm lifecycle -> tw.events / alarm.<cam>. Callers enqueue; one thread owns the connection."""
+    """Alarm lifecycle -> ag.events / alarm.<cam>. Callers enqueue; one thread owns the connection."""
 
     def __init__(self, uri: str):
         super().__init__(name="alarm-publisher", daemon=True)
@@ -60,7 +60,7 @@ class Publisher(threading.Thread):
 
 
 class EventConsumer(threading.Thread):
-    """Reads tw.zone-events from 'next' (new events only). Read-only: streams keep their messages."""
+    """Reads ag.zone-events from 'next' (new events only). Read-only: streams keep their messages."""
 
     def __init__(self, uri: str, book: AlarmBook):
         super().__init__(name="events", daemon=True)
@@ -79,9 +79,9 @@ class EventConsumer(threading.Thread):
                     except (KeyError, ValueError) as e:
                         log.warning("bad event: %s", e)
 
-                ch.basic_consume("tw.zone-events", on, arguments={"x-stream-offset": "next"})
+                ch.basic_consume("ag.zone-events", on, arguments={"x-stream-offset": "next"})
                 self.connected = True
-                log.info("consuming tw.zone-events")
+                log.info("consuming ag.zone-events")
                 ch.start_consuming()
             except Exception as e:
                 log.warning("RabbitMQ: %s; reconnecting", e)
@@ -90,7 +90,7 @@ class EventConsumer(threading.Thread):
 
 
 class CameraStatus(threading.Thread):
-    """Polls tw-vision /cams so the wall knows names, zones, fps and liveness."""
+    """Polls ag-vision /cams so the wall knows names, zones, fps and liveness."""
 
     def __init__(self, vision_url: str, every_s: float = 2.0):
         super().__init__(name="cams", daemon=True)
@@ -105,6 +105,6 @@ class CameraStatus(threading.Thread):
                     self.cams, self.reachable = json.load(r), True
             except Exception as e:
                 if self.reachable:
-                    log.warning("tw-vision unreachable: %s", e)
+                    log.warning("ag-vision unreachable: %s", e)
                 self.reachable = False
             threading.Event().wait(self.every)

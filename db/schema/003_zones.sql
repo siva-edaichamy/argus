@@ -1,8 +1,8 @@
--- Protected zones and zone policies, edited in the console, applied live by tw-vision.
+-- Protected zones and zone policies, edited in the console, applied live by ag-vision.
 -- Idempotent; never DROPs. A zone is per camera (image coordinates); a policy is shared across cameras.
 
 -- Shared settings: when a zone is armed and what counts as an intrusion.
-CREATE TABLE IF NOT EXISTS tw_silver.zone_policy (
+CREATE TABLE IF NOT EXISTS ag_silver.zone_policy (
     policy_id     TEXT        NOT NULL PRIMARY KEY,
     name          TEXT        NOT NULL,
     schedule      JSONB       NOT NULL,          -- {"mode":"always"} | {"mode":"window","start":"18:00","end":"06:00","days":[0..6]}
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS tw_silver.zone_policy (
 ) DISTRIBUTED BY (policy_id);
 
 -- Geometry per camera. zone_id is unique within a camera (events and history already use z1, z2 ...).
-CREATE TABLE IF NOT EXISTS tw_silver.zone (
+CREATE TABLE IF NOT EXISTS ag_silver.zone (
     cam_id      TEXT        NOT NULL,
     zone_id     TEXT        NOT NULL,
     name        TEXT        NOT NULL,
@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS tw_silver.zone (
 ) DISTRIBUTED BY (cam_id);
 
 -- Who changed what protection, and when. Append-only for the app role.
-CREATE TABLE IF NOT EXISTS tw_silver.zone_audit (
+CREATE TABLE IF NOT EXISTS ag_silver.zone_audit (
     audit_id   TEXT        NOT NULL,
     entity     TEXT        NOT NULL,             -- zone | policy
     entity_id  TEXT        NOT NULL,             -- cam/zone or policy id
@@ -44,6 +44,6 @@ CREATE TABLE IF NOT EXISTS tw_silver.zone_audit (
 ) WITH (appendoptimized=true, compresstype=zstd, compresslevel=3)
   DISTRIBUTED BY (entity_id);
 
-REVOKE UPDATE, DELETE, TRUNCATE ON tw_silver.zone_audit FROM tw_app;
-GRANT SELECT, INSERT, UPDATE ON tw_silver.zone, tw_silver.zone_policy TO tw_app;
-GRANT SELECT, INSERT ON tw_silver.zone_audit TO tw_app;
+REVOKE UPDATE, DELETE, TRUNCATE ON ag_silver.zone_audit FROM tw_app;
+GRANT SELECT, INSERT, UPDATE ON ag_silver.zone, ag_silver.zone_policy TO tw_app;
+GRANT SELECT, INSERT ON ag_silver.zone_audit TO tw_app;

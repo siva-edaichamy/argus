@@ -39,4 +39,4 @@ Speed is CPU time per crop: Intel Core Ultra 9 285, ONNX Runtime, 12 threads, ba
   - NVIDIA's models come under NVIDIA's Model EULA, which the user accepted for evaluation on 2026-10-23.
   - MEVID's own licence is not stated (`eval/reid_research.md`).
 - **No fine-tuning.** Training on MEVID's train split would likely raise every score. It is not done here, because MEVID's licence is unconfirmed.
-- Single run, 8 frames per tracklet. The model files and their SHA-256 sums are in `%LOCALAPPDATA%/terriwatch/models/reid/*/SHA256SUMS`.
+- Single run, 8 frames per tracklet. The model files and their SHA-256 sums are in `%LOCALAPPDATA%/argus/models/reid/*/SHA256SUMS`.

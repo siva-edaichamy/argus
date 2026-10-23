@@ -27,8 +27,8 @@ class Camera:
     mode: str  # "eo" | "ir"
     url: str  # file path or rtsp:// URL
     zones: list[Zone] = field(default_factory=lambda: [FULL_FRAME])
-    prefilter: bool | None = None  # per-camera override of TW_PREFILTER; None = follow the setting
-    max_width: int | None = None   # per-camera override of TW_MAX_WIDTH (a handoff camera keeps 1280)
+    prefilter: bool | None = None  # per-camera override of AG_PREFILTER; None = follow the setting
+    max_width: int | None = None   # per-camera override of AG_MAX_WIDTH (a handoff camera keeps 1280)
 
 
 @dataclass(frozen=True)
@@ -40,19 +40,19 @@ class Settings:
     jpeg_quality: int
     det_threshold: float
     site_tz: ZoneInfo  # zone schedules ("after hours") are evaluated in the site's local time
-    prefilter: bool = False  # TW_PREFILTER: CPU motion prefilter in front of the GPU (off = every frame to the GPU)
+    prefilter: bool = False  # AG_PREFILTER: CPU motion prefilter in front of the GPU (off = every frame to the GPU)
     prefilter_settings: PrefilterSettings = field(default_factory=PrefilterSettings)
 
 
 def _footage_dir() -> Path:
-    if env := os.environ.get("TW_FOOTAGE_DIR"):
+    if env := os.environ.get("AG_FOOTAGE_DIR"):
         return Path(env)
     base = os.environ.get("LOCALAPPDATA")
-    return Path(base, "terriwatch", "footage") if base else Path.home() / ".cache" / "terriwatch" / "footage"
+    return Path(base, "argus", "footage") if base else Path.home() / ".cache" / "argus" / "footage"
 
 
 def _rabbit_uri() -> str | None:
-    if uri := os.environ.get("TW_RABBIT_URI"):
+    if uri := os.environ.get("AG_RABBIT_URI"):
         return uri
     for svcs in json.loads(os.environ.get("VCAP_SERVICES", "{}")).values():
         for svc in svcs:
@@ -73,7 +73,7 @@ def _resolve(value: str) -> str:
 
 
 def _url(c: dict, default_source: str) -> str:
-    """Per camera: `source: rtsp|file` overrides TW_SOURCE, so a real camera can run beside the MEVA loops."""
+    """Per camera: `source: rtsp|file` overrides AG_SOURCE, so a real camera can run beside the MEVA loops."""
     source = c.get("source", default_source)
     if source == "rtsp":
         return _resolve(c["rtsp"])
@@ -88,17 +88,17 @@ def _flag(v) -> bool | None:
 
 
 def _selected(all_cams: list[Camera]) -> list[Camera]:
-    """TW_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index."""
-    if "CF_INSTANCE_INDEX" in os.environ and "TW_CAMERAS" not in os.environ:
+    """AG_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index."""
+    if "CF_INSTANCE_INDEX" in os.environ and "AG_CAMERAS" not in os.environ:
         return [all_cams[int(os.environ["CF_INSTANCE_INDEX"]) % len(all_cams)]]
-    want = os.environ.get("TW_CAMERAS", "all")
+    want = os.environ.get("AG_CAMERAS", "all")
     return all_cams if want == "all" else [c for c in all_cams if c.id in want.split(",")]
 
 
 def load() -> Settings:
-    source = os.environ.get("TW_SOURCE", "rtsp" if "VCAP_APPLICATION" in os.environ else "file")
+    source = os.environ.get("AG_SOURCE", "rtsp" if "VCAP_APPLICATION" in os.environ else "file")
     raw = yaml.safe_load((Path(__file__).resolve().parents[1] / "cameras.yaml").read_text())
-    default = Policy(dwell_s=float(os.environ.get("TW_DWELL_S", "1.0")))
+    default = Policy(dwell_s=float(os.environ.get("AG_DWELL_S", "1.0")))
     cams = []
     for c in raw["cameras"]:
         try:
@@ -112,12 +112,12 @@ def load() -> Settings:
                            int(c["max_width"]) if c.get("max_width") else None))
     return Settings(
         cameras=_selected(cams),
-        fps=float(os.environ.get("TW_FPS", "10")),
+        fps=float(os.environ.get("AG_FPS", "10")),
         rabbit_uri=_rabbit_uri(),
         triton_url=os.environ.get("TRITON_URL"),
-        jpeg_quality=int(os.environ.get("TW_JPEG_QUALITY", "80")),
-        det_threshold=float(os.environ.get("TW_DET_THRESHOLD", "0.35")),
-        site_tz=ZoneInfo(os.environ.get("TW_SITE_TZ", "America/New_York")),
+        jpeg_quality=int(os.environ.get("AG_JPEG_QUALITY", "80")),
+        det_threshold=float(os.environ.get("AG_DET_THRESHOLD", "0.35")),
+        site_tz=ZoneInfo(os.environ.get("AG_SITE_TZ", "America/New_York")),
         prefilter=enabled_by_env(),
         prefilter_settings=PrefilterSettings.from_env(),
     )

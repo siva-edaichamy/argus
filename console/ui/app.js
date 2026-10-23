@@ -1,4 +1,4 @@
-// Argus console. No framework, no network beyond tw-console and tw-vision.
+// Argus console. No framework, no network beyond ag-console and ag-vision.
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,8 +18,8 @@ let modalAlarm = null, modalCam = null;
 
 /* ---------- theme, sound, clock ---------- */
 const root = document.documentElement;
-root.dataset.theme = store.get("tw-theme", "dark");
-$("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("tw-theme", root.dataset.theme); };
+root.dataset.theme = store.get("ag-theme", "dark");
+$("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("ag-theme", root.dataset.theme); };
 
 let currentView = "console";
 function setView(v) {
@@ -38,7 +38,7 @@ function setView(v) {
   if (S.cameras.length) layoutTiles();
   if (dashOn && window.dashShow) window.dashShow();
   if (v === "console") loadSum();
-  store.set("tw-view", v);
+  store.set("ag-view", v);
 }
 // Live video: each tile pulls the newest frame in a loop, one request in flight, instead of holding an
 // MJPEG stream open. Browsers allow ~6 connections per host, so with 7+ cameras one stream would never
@@ -79,10 +79,10 @@ $("#view-zones").onclick = () => setView("zones");
 $("#view-stack").onclick = () => setView("stack");
 $("#view-dash").onclick = () => setView("dash");
 
-let soundOn = store.get("tw-sound", "1") === "1", audio = null;
+let soundOn = store.get("ag-sound", "1") === "1", audio = null;
 const soundBtn = $("#btn-sound");
 soundBtn.classList.toggle("off", !soundOn);
-soundBtn.onclick = () => { soundOn = !soundOn; store.set("tw-sound", soundOn ? "1" : "0"); soundBtn.classList.toggle("off", !soundOn); if (soundOn) chime(); };
+soundBtn.onclick = () => { soundOn = !soundOn; store.set("ag-sound", soundOn ? "1" : "0"); soundBtn.classList.toggle("off", !soundOn); if (soundOn) chime(); };
 document.addEventListener("pointerdown", () => { if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); }, { once: true });
 function chime() {
   if (!soundOn || !audio) return;
@@ -490,7 +490,7 @@ function apply(next) {
 
 async function start() {
   try { VISION = (await (await fetch("/api/config")).json()).vision_url.replace(/\/$/, ""); } catch {}
-  setView(store.get("tw-view", "console"));
+  setView(store.get("ag-view", "console"));
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");
   es.onmessage = (m) => apply(JSON.parse(m.data));

@@ -22,11 +22,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "vision"))
 
 import av  # noqa: E402
 
-from tw_vision import config  # noqa: E402
-from tw_vision.detect import Detector  # noqa: E402
-from tw_vision.prefilter import MotionPrefilter, PrefilterSettings  # noqa: E402
-from tw_vision.track import Tracker  # noqa: E402
-from tw_vision.zones import Policy, Zone, ended, excluded, gate  # noqa: E402
+from ag_vision import config  # noqa: E402
+from ag_vision.detect import Detector  # noqa: E402
+from ag_vision.prefilter import MotionPrefilter, PrefilterSettings  # noqa: E402
+from ag_vision.track import Tracker  # noqa: E402
+from ag_vision.zones import Policy, Zone, ended, excluded, gate  # noqa: E402
 
 NOON = datetime(2026, 10, 22, 12, 0)
 

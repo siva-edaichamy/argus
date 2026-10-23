@@ -1,12 +1,12 @@
 """Dev stand-in for the SCDF jdbc-sinks: RabbitMQ streams -> Greenplum.
 
-    python -m tw_console.devsink
+    python -m ag_console.devsink
 
-    tw.zone-events  -> tw_bronze.zone_event   (append; crop images are not stored)
-    tw.tracks       -> tw_silver.track        (upsert by track_id)
-    tw.alarm-events -> tw_silver.alarm        (upsert by alarm_id) + tw_silver.alarm_audit (append)
+    ag.zone-events  -> ag_bronze.zone_event   (append; crop images are not stored)
+    ag.tracks       -> ag_silver.track        (upsert by track_id)
+    ag.alarm-events -> ag_silver.alarm        (upsert by alarm_id) + ag_silver.alarm_audit (append)
 
-Used while the foundation's SCDF server is unreachable from the workstation; `stream/terriwatch.stream`
+Used while the foundation's SCDF server is unreachable from the workstation; `stream/argus.stream`
 holds the SCDF definitions that replace it. Resumes from what Greenplum already holds (stream offset =
 newest row minus a margin, then skips ids it has already written), so restarts don't double-count.
 Batches rows: one multi-row INSERT per stream per flush (Greenplum hates row-at-a-time inserts).
@@ -66,9 +66,9 @@ class Target:
 
 class ZoneEvents(Target):
     def __init__(self):
-        super().__init__("tw.zone-events",
-                         "SELECT max((payload->>'published_at')::timestamptz) AS ts FROM tw_bronze.zone_event",
-                         "SELECT event_id AS id FROM tw_bronze.zone_event "
+        super().__init__("ag.zone-events",
+                         "SELECT max((payload->>'published_at')::timestamptz) AS ts FROM ag_bronze.zone_event",
+                         "SELECT event_id AS id FROM ag_bronze.zone_event "
                          "WHERE (payload->>'published_at')::timestamptz >= :since")
 
     def add(self, ev: dict) -> None:
@@ -86,12 +86,12 @@ class ZoneEvents(Target):
         vals, params = _values(self.buf, cols, {"observed_at": "timestamptz", "box_h_px": "real", "score": "real",
                                                 "payload": "jsonb"})
         with pool.conn() as c:
-            c.run(f"INSERT INTO tw_bronze.zone_event ({', '.join(cols)}) VALUES {vals}", **params)
+            c.run(f"INSERT INTO ag_bronze.zone_event ({', '.join(cols)}) VALUES {vals}", **params)
 
 
 class Tracks(Target):
     def __init__(self):
-        super().__init__("tw.tracks", "SELECT max(last_seen) AS ts FROM tw_silver.track", None)  # upsert: no dedupe
+        super().__init__("ag.tracks", "SELECT max(last_seen) AS ts FROM ag_silver.track", None)  # upsert: no dedupe
 
     def add(self, t: dict) -> None:
         self.buf.append({k: t.get(k) for k in ("track_id", "cam_id", "cam_name", "mode", "first_seen", "last_seen",
@@ -103,15 +103,15 @@ class Tracks(Target):
         vals, params = _values(rows, cols, {"first_seen": "timestamptz", "last_seen": "timestamptz",
                                             "max_box_h_px": "real", "hits": "int", "zones": "text[]"})
         with pool.conn() as c:
-            c.run(f"INSERT INTO tw_silver.track ({', '.join(cols)}) VALUES {vals} "
+            c.run(f"INSERT INTO ag_silver.track ({', '.join(cols)}) VALUES {vals} "
                   "ON CONFLICT (track_id) DO UPDATE SET last_seen = excluded.last_seen, hits = excluded.hits, "
                   "max_box_h_px = excluded.max_box_h_px, zones = excluded.zones", **params)
 
 
 class AlarmEvents(Target):
     def __init__(self):
-        super().__init__("tw.alarm-events", "SELECT max(at) AS ts FROM tw_silver.alarm_audit",
-                         "SELECT audit_id AS id FROM tw_silver.alarm_audit WHERE at >= :since")
+        super().__init__("ag.alarm-events", "SELECT max(at) AS ts FROM ag_silver.alarm_audit",
+                         "SELECT audit_id AS id FROM ag_silver.alarm_audit WHERE at >= :since")
         self.audit: list[dict] = []
 
     def add(self, rec: dict) -> None:
@@ -137,19 +137,19 @@ class AlarmEvents(Target):
             vals, params = _values(rows, cols, ts | {"zones": "text[]", "people": "int", "score": "real"})
             upd = ", ".join(f"{c} = excluded.{c}" for c in cols[3:])
             with pool.conn() as c:
-                c.run(f"INSERT INTO tw_silver.alarm ({', '.join(cols)}) VALUES {vals} "
+                c.run(f"INSERT INTO ag_silver.alarm ({', '.join(cols)}) VALUES {vals} "
                       f"ON CONFLICT (alarm_id) DO UPDATE SET {upd}", **params)
         if self.audit:
             cols = ["audit_id", "alarm_id", "action", "actor", "at", "detail"]
             vals, params = _values(self.audit, cols, {"at": "timestamptz", "detail": "jsonb"})
             with pool.conn() as c:
-                c.run(f"INSERT INTO tw_silver.alarm_audit ({', '.join(cols)}) VALUES {vals}", **params)
+                c.run(f"INSERT INTO ag_silver.alarm_audit ({', '.join(cols)}) VALUES {vals}", **params)
             self.written += len(self.audit)
             self.audit = []
 
 
 def run() -> None:
-    uri = os.environ["TW_RABBIT_URI"]
+    uri = os.environ["AG_RABBIT_URI"]
     targets = [ZoneEvents(), Tracks(), AlarmEvents()]
     while True:
         try:

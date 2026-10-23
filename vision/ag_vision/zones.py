@@ -6,7 +6,7 @@ Kinds:
   tripwire   alarm when the feet cross the line inward (the `direction` side); `exit` on crossing back
   exclusion  never alarms; detections whose feet fall inside are dropped before tracking
 A zone carries its resolved policy: when it is armed, the dwell, and the minimum person size and
-detector score that count. Zones come from the console (tw.config stream) or, until one arrives,
+detector score that count. Zones come from the console (ag.config stream) or, until one arrives,
 from cameras.yaml with the default policy.
 """
 

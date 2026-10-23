@@ -1,6 +1,6 @@
-"""tw-vision HTTP surface: health, camera status, MJPEG per camera (CF routes HTTP only, so no WebRTC).
+"""ag-vision HTTP surface: health, camera status, MJPEG per camera (CF routes HTTP only, so no WebRTC).
 
-    uv run uvicorn tw_vision.app:app --port 8090
+    uv run uvicorn ag_vision.app:app --port 8090
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def apply_config(msg: dict) -> None:
         w.apply_zones(built, msg.get("version", "?"))
 
 
-app = FastAPI(title="tw-vision", lifespan=lifespan)
+app = FastAPI(title="ag-vision", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
 
 

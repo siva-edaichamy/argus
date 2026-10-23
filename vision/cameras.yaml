@@ -1,16 +1,16 @@
-# Perimeter cameras. The five MEVA loops (CC-BY-4.0) play from `file` in dev and from `rtsp` (tw-cams) on CF.
-# A real camera sets `source: rtsp` (overriding TW_SOURCE for that camera only) and names an .env variable
+# Perimeter cameras. The five MEVA loops (CC-BY-4.0) play from `file` in dev and from `rtsp` (ag-cams) on CF.
+# A real camera sets `source: rtsp` (overriding AG_SOURCE for that camera only) and names an .env variable
 # for its URL, because RTSP URLs carry the camera's password:  rtsp: env:CAM8_RTSP_URL
 # Zones are polygons in normalised [0,1] image coordinates (x right, y down); a person alarms when
-# their feet are inside for TW_DWELL_S. Placed from observed foot traffic (2026-10-22) so each zone
+# their feet are inside for AG_DWELL_S. Placed from observed foot traffic (2026-10-22) so each zone
 # is quiet most of the loop and crossed now and then.
-# `prefilter: on|off` on a camera overrides TW_PREFILTER (the CPU motion prefilter) for that camera only.
+# `prefilter: on|off` on a camera overrides AG_PREFILTER (the CPU motion prefilter) for that camera only.
 cameras:
   - id: cam1
     name: Campus lawn edge
     mode: eo
     file: loops/cam1.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam1
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam1
     zones:
       - id: z1
         name: West lawn
@@ -19,7 +19,7 @@ cameras:
     name: North walkways
     mode: eo
     file: loops/cam2.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam2
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam2
     zones:
       - id: z1
         name: West walkway
@@ -28,7 +28,7 @@ cameras:
     name: Building rear - loading
     mode: eo
     file: loops/cam3.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam3
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam3
     zones:
       - id: z1
         name: Loading dock
@@ -37,7 +37,7 @@ cameras:
     name: East side path
     mode: eo
     file: loops/cam4.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam4
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam4
     zones:
       - id: z1
         name: Stairs and side path
@@ -46,7 +46,7 @@ cameras:
     name: Bus lot (thermal)
     mode: ir
     file: loops/cam5.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam5
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam5
     zones:
       - id: z1
         name: Open yard
@@ -58,7 +58,7 @@ cameras:
     name: Bus lot
     mode: eo
     file: loops/cam6.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam6
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam6
     max_width: 1280
     zones:
       - id: z1
@@ -68,7 +68,7 @@ cameras:
     name: Bus station entrance
     mode: eo
     file: loops/cam7.mp4
-    rtsp: rtsp://tw-cams.apps.internal:8554/cam7
+    rtsp: rtsp://ag-cams.apps.internal:8554/cam7
     max_width: 1280
     zones:
       - id: z1
