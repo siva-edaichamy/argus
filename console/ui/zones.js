@@ -47,7 +47,7 @@ $("#zed-cams").addEventListener("click", (e) => { const b = e.target.closest("[d
 
 function selectCam(cam) {
   Z.cam = cam; Z.sel = null; Z.draft = null; Z.drawing = []; setMode("select");
-  $("#zed-img").src = `${VISION}/cams/${cam}/mjpeg`;
+  feed($("#zed-img"), cam, true);  // pulled frame by frame like the wall, through the console
   renderAll();
 }
 

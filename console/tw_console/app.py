@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import threading
+import time
+import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -104,7 +106,33 @@ def _state() -> dict:
 
 @app.get("/api/config")
 def config() -> dict:
-    return {"vision_url": VISION_URL}
+    # The browser gets video from the console, never from tw-vision directly: a viewer elsewhere (ngrok,
+    # a CF route) can't reach tw-vision's address, and on CF the console is the only route anyway.
+    return {"vision_url": "/api"}
+
+
+_frames: dict[str, tuple[float, bytes]] = {}
+_frames_lock = threading.Lock()
+FRAME_TTL_S = 0.05  # viewers of one camera share a frame fetched in the last 50 ms
+
+
+@app.get("/api/cams/{cam}/snapshot.jpg")
+def cam_frame(cam: str) -> Response:
+    """The newest annotated frame of a camera, relayed from tw-vision."""
+    if cam not in {c["cam"] for c in cams.cams}:  # only known cameras: the id goes into a URL
+        raise HTTPException(404, f"unknown camera {cam}")
+    now = time.monotonic()
+    with _frames_lock:
+        hit = _frames.get(cam)
+    if not hit or now - hit[0] > FRAME_TTL_S:
+        try:
+            with urllib.request.urlopen(f"{VISION_URL.rstrip('/')}/cams/{cam}/snapshot.jpg", timeout=3) as r:
+                hit = (now, r.read())
+        except Exception as e:
+            raise HTTPException(503, f"no frame from tw-vision: {e.__class__.__name__}")
+        with _frames_lock:
+            _frames[cam] = hit
+    return Response(hit[1], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/state")

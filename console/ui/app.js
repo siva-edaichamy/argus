@@ -8,7 +8,7 @@ const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour12: false })
 const since = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s.toFixed(0)} s` : `${Math.floor(s / 60)} m ${Math.floor(s % 60)} s`; };
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
-let VISION = "";
+let VISION = "/api";  // camera frames come through the console (see /api/config)
 let S = { cameras: [], alarms: [], occupied: {}, system: {} };
 let firstState = true;
 const known = new Set();     // alarm ids already announced
@@ -43,7 +43,9 @@ function setView(v) {
 // Live video: each tile pulls the newest frame in a loop, one request in flight, instead of holding an
 // MJPEG stream open. Browsers allow ~6 connections per host, so with 7+ cameras one stream would never
 // start. The wall pauses on the views that don't show it.
-const FRAME_MS = 100;
+// 10 fps on this machine; 3 fps for anyone viewing through a tunnel or route, where a full wall at 10 fps
+// is 5-7 MB/s per viewer.
+const FRAME_MS = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? 100 : 333;
 const feeds = new WeakMap();
 let wallPaused = false;
 function feed(img, cam, always = false) {  // always: a pop-up or drill-down tile, which plays while the wall is paused
@@ -55,7 +57,8 @@ function feed(img, cam, always = false) {  // always: a pop-up or drill-down til
     if ((wallPaused && !f.always) || !img.isConnected) { f.on = false; return; }
     const t0 = performance.now();
     try {
-      const r = await fetch(`${VISION}/cams/${f.cam}/snapshot.jpg`, { cache: "no-store" });
+      // the header skips ngrok's browser-warning page on shared links; harmless anywhere else
+      const r = await fetch(`${VISION}/cams/${f.cam}/snapshot.jpg`, { cache: "no-store", headers: { "ngrok-skip-browser-warning": "1" } });
       if (r.ok) {
         const old = img.src;
         img.src = URL.createObjectURL(await r.blob());
