@@ -182,7 +182,11 @@ The zone editor is the source of truth:
 - It has 5 fixed query tools and never writes SQL, acts on alarms or identifies anyone.
 - It is never on the alarm path.
 
-**Wall video.** Each tile pulls `snapshot.jpg` in a loop, one request at a time (about 10 fps), because browsers allow about 6 connections per host. The wall pauses on the Dashboard, Zones and Stack views. UI files are served with `Cache-Control: no-cache`.
+**Wall video.** The browser never talks to tw-vision; the console relays frames at `/api/cams/{cam}/snapshot.jpg`. That's one address, so shared links (ngrok) and a CF route work, and viewers share a frame fetched in the last 50 ms.
+- Each tile pulls frames in a loop, one request at a time, because browsers allow about 6 connections per host.
+- About 10 fps on the local machine, 3 fps for remote viewers.
+- The wall pauses on the Dashboard, Zones and Stack views.
+- UI files are served with `Cache-Control: no-cache`.
 
 ## Data (Greenplum)
 
@@ -257,6 +261,7 @@ Other variables: `TW_DWELL_S`, `TW_SITE_TZ`, `TW_CAMERAS=cam1,cam3`, `TW_SOURCE=
 - **A new frame size makes TensorRT rebuild** while calls queue. That's why everything goes to Triton at 576×576 and warms up first.
 - **gRPC shares one TCP connection per address across a process** unless `grpc.use_local_subchannel_pool` is set. A "rebuilt" channel otherwise reuses the stuck connection. Test with a fresh process, which gets a fresh connection.
 - **Browsers allow about 6 connections per host.** Long-lived streams (MJPEG) starve the 7th tile. Pull frames instead.
+- **`127.0.0.1` in a URL handed to the browser means the viewer's own machine.** Anything the page loads must come through the console's own address.
 - **An open console tab keeps old JavaScript** across an update. The UI is served `no-cache`; a hard refresh fixes older tabs.
 - **tw-vision replays the last zone config at startup.** After renaming a camera ID, re-publish the config before starting tw-vision, or old zones land on the new ID.
 - **OneDrive locks files mid-write.** Keep venvs, footage and weights in `%LOCALAPPDATA%`.
