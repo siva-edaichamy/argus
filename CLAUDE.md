@@ -20,7 +20,7 @@ The person at the console is a **security officer** in all text people read. Sto
 
 Argus watches perimeter cameras and raises an alarm **only when a person is in a protected zone**. It describes the person and can follow them across cameras. **It never identifies anyone.** Everything runs on site on open-weight models, with no internet at runtime.
 
-It is a Broadcom/Tanzu demo for an agency under the U.S. Department of State, in the same family as `../lynx_eye` and `../fusion_int`.
+It is a Broadcom/Tanzu demo for a US Federal agency to highlite the art of possible with AI solutions from Broadcom.
 
 ### Demo story
 

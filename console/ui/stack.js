@@ -78,7 +78,7 @@ const MODELS = [
   ["Find people in each frame", "RF-DETR Medium", "Roboflow · US", "Apache-2.0"],
   ["Answer questions (Ask)", "Gemma 4 26B", "Google · US", "Gemma terms*"],
   ["Describe clothing on an alarm", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
-  ["Follow a person across cameras", "OSNet", "QMUL · UK", "MIT"],
+  ["Follow a person across cameras", "OSNet-AIN", "QMUL · UK", "MIT code, research weights*"],
 ];
 
 const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, timer: null };
@@ -129,7 +129,7 @@ function buildStack() {
         <table class="tbl"><tr><th>Job</th><th>Model</th><th>Made by</th><th>Licence</th></tr>
         ${MODELS.map((m) => `<tr><td>${m[0]}</td><td><b>${m[1]}</b></td><td>${m[2]}</td><td>${m[3]}</td></tr>`).join("")}
         </table>
-        <p class="note">US-made models first, UK/EU second, never PRC-origin. Open-weight models only, held on site with checksums. *Gemma's licence is flagged for legal review.</p></div>
+        <p class="note">US-made models first, UK/EU second, never PRC-origin. Open-weight models only, held on site with checksums. *Gemma's licence and the OSNet-AIN weights (trained on a research-only dataset) are flagged for legal review.</p></div>
       <div class="stk-side">
         <div class="panel"><h3>Guardrails</h3>
           <ul class="never"><li>Never recognises faces or identifies anyone</li><li>No watchlist or identity database</li>
