@@ -1,103 +1,306 @@
 # Argus — agent operating contract
-## Perimeter Person Detection | Air-gapped Open-Weight Vision Demo (Federal)
+## Perimeter person detection | Air-gapped, open-weight vision demo (federal)
 
-Guidance for coding agents (Claude Code, Codex) in this repo. `PLAN.md` is the design record and `HANDOFF.md` is the original v1 planning handoff. This file is the operating contract.
+This is the operating contract for coding agents (Claude Code, Codex) in this repo. `PLAN.md` is the design record, and `HANDOFF.md` is the original planning brief. Measured results live in `eval/`.
 
-`CLAUDE.md` and `AGENTS.md` are **byte-identical**: Claude Code auto-loads the first, Codex reads the second. A pre-commit hook (`scripts/check_agent_doc_sync.sh`, installed by `sh scripts/install_hooks.sh` once per clone) refuses a commit where they differ. Edit one, then `cp CLAUDE.md AGENTS.md`.
+`CLAUDE.md` and `AGENTS.md` are **byte-identical**: Claude Code reads the first, Codex the second. A pre-commit hook refuses a commit where they differ: `scripts/check_agent_doc_sync.sh`, installed with `sh scripts/install_hooks.sh` once per clone. Edit one, then `cp CLAUDE.md AGENTS.md`.
 
-**Name:** the product is **Argus** (renamed from *terriwatch* on 2026-10-23). Infrastructure keeps the original identifiers, so don't rename them: the repo folder, CF space `terriwatch`, Greenplum database `terriwatch`, the `tw_*` schemas and roles, `tw.*` queues, `tw-*` apps and services, `TW_*` env vars and `%LOCALAPPDATA%\terriwatch`.
+**Division of labour.** Claude Code writes the code; Codex reviews and tests it. Review findings go back as issues or notes, not as silent rewrites. Codex may add files of its own, so stage only the files you changed. Never use `git add -A`.
 
-**Division of labour:** Claude Code writes the code; Codex reviews and tests it. Review findings go back to the author as issues or notes, not as silent rewrites.
+**Names.** The product is **Argus**. Infrastructure uses the `terriwatch` / `tw` identifiers; don't rename them:
+- the repo folder, the CF space `terriwatch`, and the Greenplum database `terriwatch`;
+- the `tw_*` schemas and roles, the `tw.*` queues and the `tw-*` apps;
+- the `TW_*` variables and `%LOCALAPPDATA%\terriwatch`.
 
-**Status:** `PLAN.md` approved 2026-10-21; building (M2: vision pipeline done, SCDF stream and console next).
+The person at the console is a **security officer** in all text people read. Stored identifiers such as `operator@console` stay as they are.
 
-## Project Purpose
+## What Argus is
 
-Argus watches 5 analog camera feeds on a perimeter and raises an alarm **only when a person is in a protected zone**. The alarm describes the person (clothing colour by day, luminance in IR) and follows them across cameras. **It never identifies anyone.** It runs on open-weight models on one NVIDIA A100, with no network at runtime.
+Argus watches perimeter cameras and raises an alarm **only when a person is in a protected zone**. It describes the person and can follow them across cameras. **It never identifies anyone.** Everything runs on site on open-weight models, with no internet at runtime.
 
-It is a Broadcom/Tanzu demo asset for a federal room, in the same family as `../lynx_eye` and `../fusion_int`.
+It is a Broadcom/Tanzu demo for an agency under the U.S. Department of State, in the same family as `../lynx_eye` and `../fusion_int`.
 
-### Demo Narrative Arc
+### Demo story
 
-1. **Quiet wall.** Five live tiles, zones drawn, nothing happening. Wind, animals and headlights don't trigger alarms.
-2. **Intrusion.** A person crosses the fence line on cam 1. An alarm card appears in under 2 s with a snapshot, the zone, the time and a description ("dark top, light bottom, backpack, heading east").
-3. **Night.** The same scenario in IR. The card says "light top / dark bottom, colour unknown (IR)". It doesn't guess.
-4. **Handoff** (stretch goal). The person walks into cam 3's view, and the same incident continues on the timeline.
-5. **Operator acts.** Acknowledge, then clear. Every step lands in the audit log.
-6. **Pull the cable.** The host network is disconnected and the demo carries on.
+1. **Quiet perimeter.** Seven live cameras, zones drawn. Movement outside zones (wind, cars, people on the road) raises nothing.
+2. **Intrusion.** A person enters a zone. Within about a second the camera lights red and an alarm card appears with a crop, the zone and the time.
+3. **Night.** The thermal camera (cam5) works the same way. Colour is never guessed in IR.
+4. **Handoff** (next to build). Someone leaves the bus lot (cam6) and arrives at the station entrance (cam7). It stays one incident on the timeline.
+5. **The security officer acts.** Acknowledge, then clear. Every step lands in the audit trail.
+6. **Ask.** "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
+7. **Stack view.** The architecture on one page, with live numbers.
 
 ## Non-negotiables
 
-- **No identification.** No face recognition, face crops stored as such, watchlists or identity store. Cross-camera linking uses appearance embeddings and topology only, and embeddings expire with the incident.
-- **No network at runtime.** No CDN, no Google Fonts, no telemetry, no model download on first run. Vendor everything and checksum the weights.
-- **Licences:** Apache-2.0, MIT or BSD only. **No AGPL**, so no `ultralytics` (fusion_int's optional `cv_service.py` uses YOLO; don't copy it). Gemma and Llama licences are flagged for legal review, not hidden.
-- **Provenance:** US-origin models first. UK or European models are an acceptable second choice (e.g. OSNet, Mistral). **PRC-origin models are never used**: no Qwen, InternVL or YOLOX/Megvii, even though the shared Ollama host has `qwen2.5`, `bdap2.5` and `red-team` (qwen25vl).
-- **Platform preference:** when there's a choice, prefer RabbitMQ, SCDF, Tanzu Platform, Tanzu Data Lake, Greenplum and GemFire. Video never goes over RabbitMQ; only events do.
-- **Data:** build and test on **MEVA** (CC-BY-4.0; attribute Kitware and IARPA). Don't commit footage. A fetch script pulls it into gitignored `footage/`.
-- **Nothing invented** (Lynx Eye's rule). No fabricated FA/h, recall, latency, customer or accreditation claim. Unmeasured figures are written `MEASURE`.
-- **Hedged outputs.** The VLM says what it can't see. In IR, colour is `unknown`, never guessed. Don't remove a hedge to make a card read better.
-- **VLM once per track, never per frame.**
-- **Secrets stay out of git.** Config comes from `config.yaml`, with site values as `env:VAR` resolved from a gitignored `.env`. Ship `.env.example` only. Never hardcode a camera URL, credential or host.
+- **No identification.** No face recognition, no stored face crops, no watchlist, no identity store. Cross-camera linking uses appearance fingerprints plus camera layout and walking time. Fingerprints expire when the incident closes.
+- **No network at runtime.** No CDN, Google Fonts, telemetry or model download on first run. Vendor everything and checksum the weights. No cloud AI service is ever in the path.
+- **Licences.** Apache-2.0, MIT or BSD only.
+  - **No AGPL**, so no `ultralytics` YOLO, and no GPL in shipped code.
+  - Gemma's licence, NVIDIA's EULA, LGPL FFmpeg, OFL fonts and research-only re-ID weights are **flagged for legal review in `docs/provenance.md`, never hidden**.
+  - Every new dependency gets a provenance entry *before* it is added.
+- **Model origin.** US first; UK or EU second (OSNet, Mistral). **Never PRC-origin**: no Qwen, InternVL, YOLOX/Megvii, TransReID or SOLIDER. This applies even where the shared Ollama host offers such a model.
+- **Platform preference.** When there's a choice, use RabbitMQ, SCDF, Tanzu Platform, Tanzu Data Lake, Greenplum and GemFire. **Video never goes over RabbitMQ**; only events do.
+- **Nothing invented.**
+  - No made-up accuracy, false-alarm, latency, customer or accreditation figure. Anything unmeasured is written `MEASURE`.
+  - Results quote the run that produced them (`eval/`).
+  - The Stack view shows the *target* deployment. Be ready to say what runs as a dev stand-in today (see Architecture).
+- **Hedged outputs.** The language model says what it can't see. In IR, colour is `unknown`. Don't remove a hedge to make a card read better.
+- **Alarm before description.** Nothing on the alarm path waits for a language model. A VLM description runs once per track, never per frame.
+- **Secrets stay out of git.** Configuration comes from `vision/cameras.yaml` and a gitignored `.env`; ship `.env.example` only.
+  - A camera URL with a password goes in `.env`, referenced as `rtsp: env:CAMn_RTSP_URL`.
+  - Never hardcode a host, credential or camera URL.
+  - FFmpeg repeats URLs in its errors, so mask them (`sources.safe`).
+- **Data.** Build and test on **MEVA** (CC-BY-4.0; attribute Kitware and IARPA). Never commit footage, weights, crops or clips; they live in `%LOCALAPPDATA%\terriwatch\`.
+- **Shared infrastructure.** Never `DROP` an object Argus didn't create. Creating spaces or services on the shared foundation needs the user's OK. Accepting a licence or EULA needs the user's OK.
 
-## Tech Stack
+## Architecture
 
-| Layer | Choice |
+### Target (what the Stack view shows)
+
+```
+Cameras (RTSP) ─▶ Tanzu Platform ─────────────────────────────────────────── all on VMware Cloud Foundation
+                   Argus vision app, one instance per camera:
+                     Motion Detector (CPU prefilter) ─▶ Motion Analyzer (person detection) ─▶ Follow & Check Zones
+                   Argus Console (separate app): wall, alarms, dashboard, zones, Ask, Stack
+                       │ events                                   ▲ alarms, zone settings
+                       ▼                                          │
+                   Tanzu RabbitMQ (streams) ──▶ Tanzu Data Intelligence:
+                                                  Data Flow (SCDF) ─▶ Greenplum (record + analysis) ─▶ Tanzu Data Lake
+                                                  GemFire (open alarms, live tracks, re-ID gallery)
+                   VCF Private AI Foundation with NVIDIA: Triton (RF-DETR, OSNet-AIN), language model (Gemma 4)
+```
+
+### Dev deployment today
+
+| Piece | Runs on | Status |
+|---|---|---|
+| tw-vision, tw-console | the workstation (Python, `uvicorn`) | target: Tanzu Platform apps |
+| Triton (RF-DETR) | WSL Ubuntu + Docker on the workstation's RTX 5070 Ti | target: Private AI Foundation / A100 |
+| RabbitMQ 4.2.11 | the foundation (`p.rabbitmq`), reached by IP | live |
+| Greenplum 7.7, database `terriwatch` | external, user-provided | live |
+| SCDF `jdbc-sink` | — | `tw_console.devsink` stands in. It reads the same streams and writes the same tables |
+| Ask model (Gemma 4 26B) | Ollama host (`TW_LLM_BASE_URL`) | live. Target: the GenAI `ai-models` binding |
+| GemFire, Tanzu Data Lake | — | not built. GemFire waits on the tile; alarms live in the console's memory plus Greenplum |
+| Foundation API and apps (`*.sys` / `*.apps` DNS) | — | **not resolvable from the workstation**, so no `cf push` and no SCDF yet |
+
+## Components
+
+| Path | What it is |
 |---|---|
-| Where logic runs | **All processing logic runs on Tanzu Platform.** The A100 is an inference appliance only (Triton + Ollama); none of our code runs on it |
-| Vision | `tw-vision`, Python 3.11 on CF, one instance per camera: decode, tracking, zones, persistence, colour, publishing. It calls Triton for RF-DETR (TensorRT FP16) and OSNet |
-| Cameras (simulated) | `tw-cams`: MediaMTX on CF (binary buildpack), looping MEVA at 704×480 on an internal route |
-| Event bus | **Tanzu RabbitMQ** (`p.rabbitmq`): `tw.zone-events` stream, `tw.alarms` |
-| Pipeline | **SCDF** stream `terriwatch`: `tw-alarm`, `tw-describe`, `tw-correlate` in **Java 21 / Spring Boot 3 / Spring Cloud Stream**, plus prebuilt `jdbc-sink` |
-| VLM | Gemma 4 26B via the **Tanzu GenAI `ai-models` proxy** (fallback: direct Ollama `gemma3:12b` at `env:OLLAMA_BASE_URL`) |
-| Hot state | **Tanzu GemFire**: alarms, tracks, snapshots, camera health, re-ID vector gallery (time-limited) |
-| Record / analytics | **Greenplum** `tw_bronze` / `tw_silver` / `tw_gold`; evaluation runs in the database |
-| Archive | **Tanzu Data Lake** (HDFS), reached only through Greenplum PXF |
-| Console | `tw-console`: FastAPI + vanilla JS on Tanzu Platform (Python buildpack), in Lynx Eye's visual language |
-| Foundation | `api.sys.tpcf.vmwaretag.net`, org `demos`, space `terriwatch` |
+| `vision/tw_vision/` | **tw-vision**: one worker thread per camera (on CF, one instance per camera via `CF_INSTANCE_INDEX`). HTTP on 8090: `/health`, `/cams`, `/cams/{cam}/snapshot.jpg`, `/cams/{cam}/mjpeg` |
+| `vision/cameras.yaml` | Cameras, their sources and default zones |
+| `console/tw_console/` | **tw-console**: FastAPI on 8095. SSE `/api/stream`, alarms, `/api/dash/*`, `/api/ask`, `/api/zones` and `/api/policies`, `/api/stack`. `devsink.py` is the SCDF stand-in |
+| `console/ui/` | Vanilla JS, no build step. `app.js` (wall and alarms), `dash.js` (dashboard and Ask), `zones.js` (editor), `stack.js` (architecture). Fonts vendored |
+| `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent |
+| `inference/` | Triton model configs and export tools. Weights live in `%LOCALAPPDATA%\terriwatch\models` |
+| `deploy/local/` | Triton in WSL, MediaMTX RTSP test, `rtsp_publish.py` (loops a file into RTSP) |
+| `deploy/cf/` | Foundation service creation (run only with the user's OK) |
+| `eval/` | MEVA fetch, load tests, prefilter check, re-ID research and bake-off |
+| `docs/provenance.md` | Every model, dataset and dependency, with origin and licence |
+| `stream/` | *Not yet created.* The SCDF Java processors and the `terriwatch.stream` definition go here |
 
-## UI Direction
+## Cameras
 
-Match `../lynx_eye/prototype/lane7.html`: dark navy gradient ground (`--bg #141D38`, `--g1`, `--g2`), glass cards, Barlow for UI text, IBM Plex Mono for data, `--ok`/`--warn`/`--crit` status tokens, light and dark themes. Keep it **simple, intuitive and good-looking**: the camera wall dominates, the alarm queue sits on the side, and model or stack detail stays two clicks down. Vendor the fonts as local `woff2` files.
+| ID | Name | MEVA camera | Picture | Purpose |
+|---|---|---|---|---|
+| cam1 | Campus lawn edge | G336 | 704×480 | busy lawn and roads |
+| cam2 | North walkways | G436 | 704×480 | walkways plus a fence-line tripwire |
+| cam3 | Building rear – loading | G301 | 704×480 | after-hours policy |
+| cam4 | East side path | G300 | 704×480 | with an exclusion zone ("Bare tree") |
+| cam5 | Bus lot (thermal) | G476 | 704×480 | night / IR story |
+| cam6 | Bus lot | G341 | 1280×720 | handoff pair, side A |
+| cam7 | Bus station entrance | G506 | 1280×720 | handoff pair, side B |
+| cam8 | *(slot)* | — | — | the real RTSP camera. Commented out in `cameras.yaml`; URL in `CAM8_RTSP_URL` |
 
-## Directory Layout (proposed; created at M0)
+- The loops are MEVA 2018-03-07 17:00–17:10, built by `eval/fetch_meva.py` into `%LOCALAPPDATA%\terriwatch\footage\loops`.
+- cam6 and cam7 are a `sync` group, cut to the same seconds (17:00:05–17:10:00), so a person crossing between them arrives on time.
+- Their views meet at the parked cars. In MEVID they share the most people of any camera pair (`eval/reid_research.md`).
+- The demo camera is an EVERSECU 2K Wi-Fi PTZ. Park it on one preset, because zones are in picture coordinates. Use its sub-stream if it has one.
 
+## Pipeline
+
+**Frame source** (`sources.py`). One `frames()` generator per camera, for files or RTSP.
+- Files are paced to real time and loop.
+- RTSP reconnects with backoff up to 10 s. FFmpeg's `timeout` option is in µs.
+- Frames wider than `TW_MAX_WIDTH` (1024; per camera `max_width`) are scaled during RGB conversion, at `TW_FPS` (10 in dev; plan on 5 for sizing).
+
+**CPU motion prefilter** (`prefilter.py`). Off by default; turn on with `TW_PREFILTER=on`, or per camera with `prefilter: on|off`.
+- It compares a 160 px green-channel frame with a learned background, about 1 ms per frame.
+- It only removes GPU work, never an alarm decision. A frame still goes to the detector if anything moved in or near a zone (`TW_PREFILTER_MARGIN` 0.15), if someone is being tracked, or every 2 s regardless.
+- Exclusion zones are ignored.
+
+**Detection** (`detect.py`). RF-DETR Medium on Triton over gRPC; keep class 1 (person) at score ≥ `TW_DET_THRESHOLD` 0.35.
+- **Every frame is resized to 576×576 before sending** (`TW_DET_SIZE`): the model's own size, one shape, about 1 MB per call.
+- **Each camera has its own channel with `grpc.use_local_subchannel_pool`**, so a stalled connection is never shared or reused.
+- Each call is `async_infer` with our own 10 s deadline. On a stall the channel is rebuilt, and the old one is closed in a background thread (`close()` can hang).
+- At startup, `warmup()` makes several parallel calls with a long deadline, so TensorRT builds its engines before the cameras start.
+
+**Tracking** (`track.py`). Our own IoU tracker with constant-velocity prediction (OC-SORT-style).
+- A track is confirmed after 3 hits and ends after 15 misses.
+- IDs are `<cam>-<run>-<seq>`.
+- The tallest view is kept as the best crop.
+
+**Zones** (`zones.py`). Coordinates are normalised [0,1]; the test point is the person's feet (bottom-centre).
+- **area**: alarm after `dwell_s` inside.
+- **tripwire**: two points with a direction; alarm on an inward crossing that cuts the segment.
+- **exclusion**: detections inside are dropped before tracking.
+
+Zones use shared **policies**:
+- schedule: always, or a time window that may cross midnight, in `TW_SITE_TZ` (America/New_York);
+- `dwell_s`, `min_height_px` and `min_score`.
+
+The zone editor is the source of truth:
+- zones and policies live in Greenplum (`tw_silver.zone`, `zone_policy`, append-only `zone_audit`);
+- the console publishes the whole config on `tw.config`, and tw-vision applies it live;
+- a camera with no stored zones is seeded from `cameras.yaml`.
+
+**Events** go to the topic exchange `tw.events`:
+
+| Stream queue (`x-queue-type: stream`, 7-day max age) | Routing key | Content |
+|---|---|---|
+| `tw.zone-events` | `zone.<cam>` | enter / exit, with zone, policy, box and crop |
+| `tw.tracks` | `track.<cam>` | a summary per track when it ends |
+| `tw.alarm-events` | `alarm.#` | raised / updated / acknowledged / cleared |
+| `tw.config` | `config.#` | the zone config. tw-vision reads from offset `last` |
+
+`tw.camera-health` is a classic queue with a TTL.
+
+**Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor.
+
+**Console views.**
+- **Console**, three panes:
+  - left *Standby*: idle cameras, stepping every 5 s;
+  - middle *Active*: cameras with someone in a zone, rotating every 8 s. An alarmed camera takes the front and stays; two or more alarms show side by side;
+  - right: summary and alarm queue.
+- **Grid**: every camera.
+- **Dashboard**: site summary with drill-down per camera.
+- **Zones**: the editor; a policy can be applied to many cameras.
+- **Stack**: box-and-arrow architecture with live numbers, the model table and Guardrails.
+
+**Ask.** One read-only chat agent (`agent.py`):
+- It runs Gemma 4 26B with tool calling, `reasoning_effort=none`, and a prompt that tells it to use its tools first.
+- It has 5 fixed query tools and never writes SQL, acts on alarms or identifies anyone.
+- It is never on the alarm path.
+
+**Wall video.** Each tile pulls `snapshot.jpg` in a loop, one request at a time (about 10 fps), because browsers allow about 6 connections per host. The wall pauses on the Dashboard, Zones and Stack views. UI files are served with `Cache-Control: no-cache`.
+
+## Data (Greenplum)
+
+- **Schemas:**
+  - `tw_bronze`: `zone_event`, `camera_health`;
+  - `tw_silver`: `track`, `alarm`, `alarm_audit`, `zone`, `zone_policy`, `zone_audit`;
+  - `tw_gold`: views such as `zone_entry`, `alarm_response` and `fa_hourly`.
+- **Roles:** `tw_owner` for DDL, `tw_app` for the apps.
+- Fact tables are AO + zstd, `DISTRIBUTED BY` a key that is inside every PK. `INSERT … ON CONFLICT` works.
+- Timestamps are `TIMESTAMPTZ` in UTC. Time-window SQL uses `tw_silver.ref_ts()`, never `now()` (MEVA is 2018 footage). No `STRING_AGG … LIMIT`. Poll, don't use LISTEN/NOTIFY.
+- The apps use **pg8000** (BSD-3; psycopg2 is LGPL). It autocommits unless you use `pool.tx()`. `db/apply.py` uses psycopg2 as a dev-time tool.
+
+## Models
+
+| Job | Model | Origin / licence | State |
+|---|---|---|---|
+| Find people | RF-DETR Medium (ONNX, preprocessing in the graph), Triton, TensorRT FP16, 2 copies | Roboflow, US / Apache-2.0 | live |
+| Ask | Gemma 4 26B | Google, US / Gemma terms (flagged) | live |
+| Follow across cameras | **OSNet-AIN x1.0 (MSMT17)**, chosen by the bake-off | QMUL, UK / MIT code, research-only weights (flagged) | next to build |
+| Describe clothing | Gemma 4 26B vision, via the GenAI proxy | Google, US | planned |
+
+Rejected or excluded:
+- Ultralytics YOLO (AGPL), and YOLOv7/v9 (GPL).
+- YOLOX, TransReID and SOLIDER (PRC).
+- NVIDIA ReIdentificationNet: evaluated under its EULA (accepted for evaluation) and scored last on MEVA.
+
+## Measured results (`eval/`)
+
+- **Scaling** (`eval/load/RESULTS.md`; one RTX 5070 Ti, before the 576 px send):
+  - about 250 frames/s per GPU with SD frames, and 170 with 1024 px frames;
+  - overload slows every camera evenly, with no errors;
+  - about 0.05 CPU core per SD camera and 0.23 per 2K camera, about 280 MB per vision process;
+  - sizing table for 10–300 cameras. The A100 is `MEASURE`.
+- **Prefilter** (`eval/load/RESULTS.md`): 147 of 147 alarms kept on 10 minutes of all loops. 39% of frames skipped, 77% while nobody is in view. One GPU went from 50 to 75 SD cameras at 5 fps.
+- **CPU-only detection:** RF-DETR Medium on the 24-core CPU tops out at about 8 frames/s (about 1.6 cameras). Detection stays on the GPU.
+- **Re-ID** (`eval/reid_results.md`; MEVID test set, 11 cameras), same-outfit rank-1:
+  - OSNet-AIN 54.9;
+  - OSNet 29.9;
+  - NVIDIA ReID 20–27.
+
+  No model is enough alone, so camera-layout and walking-time limits are required. Choose models on the customer's own footage.
+
+## Running it (dev)
+
+Python venvs live **outside OneDrive** at `%LOCALAPPDATA%\terriwatch\venvs\{vision,console,reid}`. Set `UV_PROJECT_ENVIRONMENT` before `uv sync`.
+
+```bash
+# once: footage, schema
+uv run --with av --with pyyaml python eval/fetch_meva.py
+uv run --no-project --with psycopg2-binary --with python-dotenv python db/apply.py
+
+# Triton in WSL (keep a WSL session open, or the VM stops and Triton with it)
+wsl -d Ubuntu -- bash /mnt/c/Users/sivae/OneDrive/Documents/GitHub/terriwatch/deploy/local/run_triton.sh
+wsl -d Ubuntu -- sleep infinity                       # keep-alive, leave running
+
+# apps (repo .env supplies GP_*, TW_RABBIT_URI, TRITON_URL, TW_LLM_*)
+cd vision  && $VENV/vision/Scripts/python -m uvicorn tw_vision.app:app --host 127.0.0.1 --port 8090
+cd console && $VENV/console/Scripts/python -m tw_console.devsink
+cd console && $VENV/console/Scripts/python -m uvicorn tw_console.app:app --host 127.0.0.1 --port 8095   # after vision is up
+
+# checks
+python vision/tools/tail_events.py [--from first] [--cam cam2]   # read-only stream tail
+python eval/load/run_load.py --cams 10 25 50 --fps 5             # stop the live tw-vision first
+python eval/load/prefilter_check.py
 ```
-terriwatch/
-  CLAUDE.md  AGENTS.md  PLAN.md  HANDOFF.md  README.md  .env.example
-  vision/        tw-vision (CF app): ingest (rtsp|file), Triton client, track, zones, publish
-  cams/          tw-cams (CF app): MediaMTX + looped-RTSP config
-  inference/     A100 appliance: Triton model repository manifests + checksums (weights gitignored)
-  stream/        Java 21 / Spring Cloud Stream, Maven multi-module
-    tw-alarm/  tw-describe/  tw-correlate/  tw-common/
-    terriwatch.stream   SCDF stream definition
-  console/       FastAPI + static UI (ui/vendor holds fonts and libs), CF manifest
-  db/schema/     Greenplum DDL: tw_bronze, tw_silver, tw_gold, PXF external tables
-  eval/          footage fetch (MEVA), FA/h, recall-vs-distance, latency
-  deploy/        CF manifests, service-creation script, edge docker-compose, offline bundle
-  docs/          SBOM, model provenance table, demo script
-```
 
-## Coding Standards
+Other variables: `TW_DWELL_S`, `TW_SITE_TZ`, `TW_CAMERAS=cam1,cam3`, `TW_SOURCE=file|rtsp`, `TW_JPEG_QUALITY`.
 
-- Python venvs live **outside OneDrive** (OneDrive locks files mid-install): `export UV_PROJECT_ENVIRONMENT="$LOCALAPPDATA/terriwatch/venvs/<project>"` before `uv sync`. Same for footage and weights (`%LOCALAPPDATA%\terriwatch\`).
-- Dev Triton runs in WSL Ubuntu (`deploy/local/run_triton.sh`). WSL stops its VM when no session is open, so keep one open (`wsl -d Ubuntu -- sleep infinity`). Call Triton over **gRPC** (the HTTP client isn't thread-safe and is about 15 ms slower per call).
-- Config comes only from `config.yaml` and `.env`. Use type hints and `logging` (not `print`).
-- Every source (RTSP, file or V4L2) implements one `FrameSource` interface. Looped files must always work.
-- All timestamps are timezone-aware UTC (`TIMESTAMPTZ`). Time-window SQL uses a reference-timestamp helper, never `NOW()`, because MEVA is 2018 footage.
-- Greenplum: AO + zstd fact tables; `DISTRIBUTED BY` a natural key that's in every PK; no `STRING_AGG … LIMIT`; poll, don't use LISTEN/NOTIFY. Never `DROP` an object Argus didn't create.
-- CF: bind services, don't hardcode them. Greenplum and the GenAI fallback are user-provided services. Creating spaces or services on the shared foundation needs the user's OK first.
-- Alarm before description. Nothing on the alarm path waits for the VLM.
-- Don't commit model weights, footage, clips, snapshots or `.env`.
-- Every third-party dependency gets an SBOM entry with its licence before it is added.
+## Gotchas (each one cost real time)
 
-## Validation Targets (`MEASURE` until measured)
+- **WSL stops its VM when no session is open**, and Triton goes with it. Keep `wsl -d Ubuntu -- sleep infinity` running.
+- **A new frame size makes TensorRT rebuild** while calls queue. That's why everything goes to Triton at 576×576 and warms up first.
+- **gRPC shares one TCP connection per address across a process** unless `grpc.use_local_subchannel_pool` is set. A "rebuilt" channel otherwise reuses the stuck connection. Test with a fresh process, which gets a fresh connection.
+- **Browsers allow about 6 connections per host.** Long-lived streams (MJPEG) starve the 7th tile. Pull frames instead.
+- **An open console tab keeps old JavaScript** across an update. The UI is served `no-cache`; a hard refresh fixes older tabs.
+- **tw-vision replays the last zone config at startup.** After renaming a camera ID, re-publish the config before starting tw-vision, or old zones land on the new ID.
+- **OneDrive locks files mid-write.** Keep venvs, footage and weights in `%LOCALAPPDATA%`.
+- **In shell heredocs, backticks break bash.** Put patch scripts in a file first. With `grep`/`tee` in a pipe, use `--line-buffered`, or the results only show at the end.
+- **pg8000 autocommits.** Use `pool.tx()` for multi-statement work. The pool reads `.env` lazily, so call `load_dotenv` first in scripts.
 
-- False alarms per hour on empty-perimeter footage, day and night (primary KPI).
-- Recall by distance at 10, 30, 60 and 100 m, day and IR.
-- Zone-entry → UI alarm latency under 2 s.
-- Handoff accuracy on scripted walk-throughs (M4).
-- The full demo passes with the network disconnected.
+## Coding standards
 
-## Out of Scope (this phase)
+- Match the surrounding code: type hints, `logging` not `print`, short docstrings that say *why*.
+- Config comes only from `cameras.yaml` and `.env`.
+- Every source implements the one `frames()` interface. Looped files must always work.
+- CF: bind services, don't hardcode them. Greenplum and the GenAI fallback are user-provided services.
+- Keep the console a no-build vanilla JS app with vendored assets.
+- Tests and evaluation write raw output to `%LOCALAPPDATA%\terriwatch\…`, and commit a short `.md` with the numbers and the date.
 
-Face recognition, identity resolution, watchlists, cloud APIs, AGPL dependencies, PRC-origin models, VMS integration (webhook stub only), multi-host scale-out.
+## Status and next steps
+
+**Built:**
+- seven-camera wall with RTSP support;
+- detection, tracking and zones, with the editor and policies;
+- alarms with acknowledge / clear and audit;
+- dashboard, Ask and Stack views;
+- devsink to Greenplum;
+- CPU prefilter;
+- load and re-ID evaluations.
+
+**Next:**
+1. **Cross-camera following (M4)** on cam6 → cam7:
+   - an OSNet-AIN fingerprint from the full-resolution best crop at track end;
+   - matching gated by the camera map and walking time;
+   - one incident across cameras on the console timeline;
+   - a fingerprint store that expires with the incident (GemFire when the tile lands, in memory until then).
+2. The real camera on cam8 when it arrives.
+3. The VLM description card (Gemma vision, once per track), IR luminance hedging.
+4. FA/h and recall against MEVA ground truth, in Greenplum.
+5. SCDF processors and the `cf push` deployment once the foundation is reachable; the A100 / Private AI Foundation host.
+6. The uplink-disconnected rehearsal.
+
+**Waiting on the user:**
+- foundation DNS reachability;
+- the A100 host;
+- the GemFire tile;
+- the demo date.
+
+## Out of scope
+
+Face recognition, identity resolution, watchlists, cloud APIs, AGPL or GPL dependencies, PRC-origin models, VMS integration (beyond a webhook stub), and multi-host GPU scale-out.
