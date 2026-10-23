@@ -7,6 +7,7 @@ real time and loop forever; RTSP reconnects with backoff.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from collections.abc import Iterator
@@ -17,6 +18,10 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 Frame = tuple[datetime, np.ndarray]
+# Frames wider than this are scaled down as they are converted to RGB. The detector resizes to 576 anyway,
+# and a raw 2K frame is 11 MB per Triton call: in the 2026-10-22 load test 2K cameras sent as-is timed
+# out (12 s round trips), while the same cameras scaled to 1024 ran at full rate. eval/load/RESULTS.md.
+MAX_WIDTH = int(os.environ.get("TW_MAX_WIDTH", "1024"))
 
 
 def safe(url: str) -> str:
@@ -44,6 +49,9 @@ def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
         stream = c.streams.video[0]
         stream.thread_type = "AUTO"
         period, next_due, t0 = 1.0 / fps, 0.0, time.monotonic()
+        size = {}
+        if stream.width and stream.width > MAX_WIDTH:
+            size = {"width": MAX_WIDTH, "height": round(stream.height * MAX_WIDTH / stream.width / 2) * 2}
         for frame in c.decode(stream):
             t = float(frame.time) if frame.time is not None else time.monotonic() - t0
             if t < next_due:
@@ -55,4 +63,4 @@ def _read(url: str, fps: float, paced: bool) -> Iterator[Frame]:
                     time.sleep(lag)
                 elif lag < -1.0:  # stalled downstream: resume in real time, don't fast-forward the backlog
                     t0 = time.monotonic() - t
-            yield datetime.now(UTC), frame.to_ndarray(format="rgb24")
+            yield datetime.now(UTC), frame.to_ndarray(format="rgb24", **size)  # scale + convert in one pass
