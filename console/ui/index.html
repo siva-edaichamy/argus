@@ -45,8 +45,8 @@
 
   <div class="right">
     <div class="seg" role="tablist" aria-label="Layout">
-      <button id="view-wall" role="tab">Wall</button>
-      <button id="view-split" role="tab">Split</button>
+      <button id="view-console" role="tab">Console</button>
+      <button id="view-grid" role="tab">Grid</button>
       <button id="view-dash" role="tab">Dashboard</button>
     </div>
     <button class="icon-btn" id="btn-sound" title="Alert sound">
@@ -60,9 +60,19 @@
 </header>
 
 <main class="layout">
-  <section class="wall" id="wall" aria-label="Camera wall"></section>
+  <aside class="strip" aria-label="Standby cameras">
+    <div class="pane-head"><h2>Standby</h2><span class="pane-sub" id="strip-sub">no detections</span></div>
+    <div class="strip-view" id="strip-view"><div class="reel" id="reel"></div></div>
+  </aside>
 
-  <aside class="queue" aria-label="Alarm queue">
+  <section class="center" aria-label="Active cameras">
+    <div class="pane-head stage-head"><h2>Active</h2><span class="pane-sub" id="stage-sub"></span></div>
+    <div class="wall" id="wall"></div>
+    <div class="stage-bar" id="stage-bar"></div>
+  </section>
+
+  <aside class="queue" aria-label="Summary and alarms">
+    <div class="sum" id="sum"></div>
     <div class="queue-head">
       <h2>Alarms</h2>
       <div class="counts">

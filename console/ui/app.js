@@ -21,16 +21,19 @@ const root = document.documentElement;
 root.dataset.theme = store.get("tw-theme", "dark");
 $("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("tw-theme", root.dataset.theme); };
 
-let currentView = "wall";
+let currentView = "console";
 function setView(v) {
+  v = { wall: "console", split: "grid" }[v] || v;  // names before 2026-10-23
   currentView = v;
   const dashOn = v === "dash";
   $(".layout").hidden = dashOn;
   $("#dash").hidden = !dashOn;
-  $(".layout").classList.toggle("split", v === "split");
-  for (const k of ["wall", "split", "dash"]) $(`#view-${k}`).classList.toggle("on", v === k);
+  $(".layout").classList.toggle("grid", v === "grid");
+  for (const k of ["console", "grid", "dash"]) $(`#view-${k}`).classList.toggle("on", v === k);
   pauseWall(dashOn);
+  if (S.cameras.length) layoutTiles();
   if (dashOn && window.dashShow) window.dashShow();
+  if (v === "console") loadSum();
   store.set("tw-view", v);
 }
 // Browsers allow ~6 connections per host: the wall's 5 MJPEG streams pause while the dashboard is up.
@@ -40,8 +43,8 @@ function pauseWall(paused) {
     if (paused) img.removeAttribute("src"); else if (img.getAttribute("src") !== src) img.src = src;
   }
 }
-$("#view-wall").onclick = () => setView("wall");
-$("#view-split").onclick = () => setView("split");
+$("#view-console").onclick = () => setView("console");
+$("#view-grid").onclick = () => setView("grid");
 $("#view-dash").onclick = () => setView("dash");
 
 let soundOn = store.get("tw-sound", "1") === "1", audio = null;
@@ -91,11 +94,122 @@ function makeTile(cam, big = false) {
 
 function buildWall() {
   const wall = $("#wall");
-  wall.innerHTML = "";
+  wall.innerHTML = ""; $("#reel").innerHTML = ""; tiles.clear();
   for (const cam of S.cameras) { const t = makeTile(cam); tiles.set(cam.cam, t); wall.appendChild(t); }
   wall.appendChild(h("section", "spot", "")).id = "spot";
   pauseWall(currentView === "dash");
+  layoutTiles();
 }
+
+/* ---------- console layout: standby (left) / active carousel (middle) ----------
+   A camera is active while someone is in view, held 8 s after the last detection so it doesn't bounce
+   between panes. Each camera has exactly one tile (one MJPEG stream) that moves between panes. */
+const ACTIVE_HOLD_MS = 8000, ROTATE_MS = 8000, STEP_MS = 5000;
+const stage = { cam: null, since: 0, pinUntil: 0, lit: new Set(), key: "" };
+
+function isActive(c) {
+  const hold = seenAt[c.cam];
+  return !!S.occupied[c.cam] || (c.state === "live" && !!hold && Date.now() - hold.at < ACTIVE_HOLD_MS);
+}
+
+function layoutTiles() {
+  const wall = $("#wall"), reel = $("#reel"), spot = $("#spot");
+  if (!spot) return;
+  if (currentView === "grid") {
+    for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.insertBefore(t, spot); }
+    wall.classList.remove("multi", "empty");
+    return;
+  }
+  const active = S.cameras.filter(isActive), idle = S.cameras.filter((c) => !isActive(c));
+  for (const c of active) { const t = tiles.get(c.cam); if (t.parentNode !== wall) wall.insertBefore(t, spot); }
+  for (const c of idle) { const t = tiles.get(c.cam); if (t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); } }
+  $("#strip-sub").textContent = idle.length ? `${idle.length} camera${idle.length > 1 ? "s" : ""} · no detections` : "all cameras active";
+  if (!idle.length && !reel.querySelector(".strip-empty")) reel.appendChild(h("div", "strip-empty", "Every camera is seeing activity."));
+  if (idle.length) reel.querySelector(".strip-empty")?.remove();
+  runStage(active);
+}
+
+function runStage(active) {
+  const wall = $("#wall"), now = Date.now();
+  const ids = active.map((c) => c.cam), lit = ids.filter((id) => S.occupied[id]);
+  for (const id of lit) if (!stage.lit.has(id)) { stage.cam = id; stage.since = now; stage.pinUntil = now + 10000; } // new alarm: front now
+  stage.lit = new Set(lit);
+  wall.classList.toggle("empty", !ids.length);
+  // Two or more cameras in alarm: side by side. An alarm is never rotated off screen.
+  const multi = lit.length >= 2;
+  wall.classList.toggle("multi", multi);
+  wall.style.setProperty("--n", Math.min(lit.length, 2));
+  let front;
+  if (multi) front = new Set(lit);
+  else {
+    // an alarmed camera always beats a non-alarmed one, whatever pin or rotation is in force
+    if (!ids.includes(stage.cam) || (lit.length && !lit.includes(stage.cam))) { stage.cam = lit[0] || ids[0] || null; stage.since = now; }
+    else if (!lit.includes(stage.cam) && now > stage.pinUntil && now - stage.since > ROTATE_MS && ids.length > 1) {
+      stage.cam = lit[0] || ids[(ids.indexOf(stage.cam) + 1) % ids.length]; stage.since = now;
+    }
+    front = new Set(stage.cam ? [stage.cam] : []);
+  }
+  for (const id of ids) tiles.get(id).classList.toggle("front", front.has(id));
+  $("#stage-sub").textContent = !ids.length ? "nobody in view" : multi ? `${lit.length} cameras in alarm` :
+    `${ids.length} camera${ids.length > 1 ? "s" : ""}${ids.length > 1 && !lit.length ? " · rotating every 8 s" : ""}`;
+  // carousel chips: rebuilt only when the set or the front camera changes, so the progress bar runs smoothly
+  const key = ids.join() + "|" + [...front].join() + "|" + lit.join() + "|" + stage.since;
+  const bar = $("#stage-bar");
+  if (key !== stage.key) {
+    stage.key = key;
+    const rotating = !multi && ids.length > 1 && !lit.includes(stage.cam);
+    const dur = Math.max(ROTATE_MS, stage.pinUntil - now);
+    bar.innerHTML = active.map((c) => `<button data-stage="${c.cam}" class="${front.has(c.cam) ? "on" : ""} ${S.occupied[c.cam] ? "lit" : ""}">
+      <span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${esc(c.name)}<span class="n" data-n="${c.cam}"></span>
+      ${rotating && front.has(c.cam) ? `<i class="prog" style="animation-duration:${dur}ms"></i>` : ""}</button>`).join("");
+  }
+  for (const el of bar.querySelectorAll("[data-n]")) {
+    const id = el.dataset.n, n = seenAt[id]?.n || 0;
+    el.textContent = S.occupied[id] ? "· in zone" : n ? `· ${n}` : "";
+  }
+}
+
+$("#stage-bar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-stage]"); if (!b) return;
+  stage.cam = b.dataset.stage; stage.since = Date.now(); stage.pinUntil = Date.now() + 20000; // operator's pick holds 20 s
+  layoutTiles();
+});
+
+// Standby column: step one camera every 5 s so different cameras come into view; pause under the mouse.
+let reelHover = false;
+$("#strip-view").addEventListener("mouseenter", () => { reelHover = true; });
+$("#strip-view").addEventListener("mouseleave", () => { reelHover = false; });
+setInterval(() => {
+  const reel = $("#reel"), view = $("#strip-view"), first = reel.firstElementChild;
+  if (currentView !== "console" || reelHover || !first || !first.classList.contains("tile")) return;
+  if (reel.scrollHeight <= view.clientHeight + 4) return; // everything already fits
+  const step = first.offsetHeight + 10;
+  reel.style.transition = "transform .7s ease"; reel.style.transform = `translateY(-${step}px)`;
+  setTimeout(() => { reel.style.transition = "none"; reel.style.transform = ""; if (first.parentNode === reel) reel.appendChild(first); }, 720);
+}, STEP_MS);
+
+/* ---------- right pane summary ---------- */
+let sumHour = null;
+async function loadSum() {
+  try { const r = await fetch("/api/dash/summary?minutes=60"); if (r.ok) { sumHour = (await r.json()).summary.totals; renderSum(); } } catch {}
+}
+setInterval(() => { if (currentView === "console") loadSum(); }, 30000);
+function renderSum() {
+  const live = S.cameras.filter((c) => c.state === "live").length;
+  const active = S.cameras.filter(isActive).length;
+  const inView = S.cameras.reduce((n, c) => n + (c.state === "live" ? c.tracks || 0 : 0), 0);
+  const open = S.alarms.filter((a) => a.state !== "CLEARED").length;
+  const fmtS = (v) => v == null ? "—" : `${v.toFixed(v < 10 ? 1 : 0)} s`;
+  const t = sumHour || {};
+  $("#sum").innerHTML = `<div class="sum-live">
+      <div class="blue"><b>${inView}</b><span>people in view</span></div>
+      <div><b>${active}<small style="font-size:13px;color:var(--on-ground-2)">/${live}</small></b><span>cameras active</span></div>
+      <div class="${open ? "crit" : ""}"><b>${open}</b><span>open alarms</span></div></div>
+    <div class="sum-hour"><h4>Last hour <a id="sum-dash">Dashboard ›</a></h4>
+      <div><span>Zone entries</span><b>${t.zone_entries ?? "—"}</b></div><div><span>Alarms</span><b>${t.alarms ?? "—"}</b></div>
+      <div><span>Alarm latency</span><b>${fmtS(t.median_latency_s)}</b></div><div><span>Time to ack</span><b>${fmtS(t.median_time_to_ack_s)}</b></div></div>`;
+}
+document.addEventListener("click", (e) => { if (e.target.closest("#sum-dash")) setView("dash"); });
 
 function tileState(t, cam) {
   const open = S.alarms.find((a) => a.cam_id === cam.cam && a.state === "NEW");
@@ -116,6 +230,8 @@ function tileState(t, cam) {
 
 function renderWall() {
   for (const cam of S.cameras) { const t = tiles.get(cam.cam); if (t) tileState(t, cam); }
+  if (currentView !== "dash") layoutTiles();
+  if (currentView === "console") renderSum();
   const live = S.cameras.filter((c) => c.state === "live").length;
   setChip("#chip-cams", live === S.cameras.length && live > 0, `${live}/${S.cameras.length || 5}`);
   const dets = S.cameras.filter((c) => c.detector && c.state === "live").map((c) => c.det_ms);
@@ -318,7 +434,7 @@ function apply(next) {
 
 async function start() {
   try { VISION = (await (await fetch("/api/config")).json()).vision_url.replace(/\/$/, ""); } catch {}
-  setView(store.get("tw-view", "wall"));
+  setView(store.get("tw-view", "console"));
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");
   es.onmessage = (m) => apply(JSON.parse(m.data));
