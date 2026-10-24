@@ -63,7 +63,7 @@ const EDGES = [
 ];
 
 const METRIC = {
-  cam: () => `${S.cameras.filter((c) => c.state === "live").length}/${S.cameras.length || 5} live`,
+  cam: () => `${S.cameras.filter((c) => c.state === "live").length}/${S.cameras.length || "–"} live`,
   pre: () => prefilterMetric(),
   eye: () => `${inViewNow()} people in view`,
   zone: () => { const n = Object.keys(S.occupied).length; return `${n} camera${n === 1 ? "" : "s"} occupied`; },

@@ -44,19 +44,14 @@
     <kbd title="Press / to ask">/</kbd>
   </form>
 
-  <div class="chips">
-    <span class="chip" id="chip-cams" title="Cameras sending frames"><i></i><b>–/5</b> cameras</span>
-    <span class="chip" id="chip-det" title="Detector round trip (RF-DETR on Triton)"><i></i>detector <b>–</b></span>
-    <span class="chip" id="chip-bus" title="RabbitMQ zone-event stream"><i></i>event bus</span>
-  </div>
+  <button class="chip" id="chip-sys" title="Checking the system…"><i></i><span>Checking…</span></button>
 
   <div class="right">
     <div class="seg" role="tablist" aria-label="Layout">
-      <button id="view-console" role="tab">Console</button>
-      <button id="view-grid" role="tab">Grid</button>
-      <button id="view-dash" role="tab">Dashboard</button>
+      <button id="view-console" role="tab">Live</button>
+      <button id="view-dash" role="tab">Activity</button>
       <button id="view-zones" role="tab">Zones</button>
-      <button id="view-stack" role="tab">Stack</button>
+      <button id="view-stack" role="tab">How it works</button>
     </div>
     <button class="icon-btn" id="btn-sound" title="Alert sound">
       <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
@@ -69,31 +64,21 @@
 </header>
 
 <main class="layout">
-  <aside class="strip" aria-label="Standby cameras">
-    <div class="pane-head"><h2>Standby</h2><span class="pane-sub" id="strip-sub">zones clear</span></div>
+  <aside class="strip" aria-label="Other cameras">
+    <div class="pane-head"><h2 id="strip-title">Up next</h2></div>
     <div class="strip-view" id="strip-view"><div class="reel" id="reel"></div></div>
   </aside>
 
-  <section class="center" aria-label="Active cameras">
-    <div class="pane-head stage-head"><h2>Active</h2><span class="pane-sub" id="stage-sub"></span></div>
+  <section class="center" aria-label="Live cameras">
+    <div class="pane-head"><h2 id="stage-title">Patrol</h2><span class="pane-sub" id="stage-sub"></span>
+      <button class="layout-btn" id="btn-grid" title="Show every camera at once">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></svg>
+        <span>All cameras</span></button>
+    </div>
     <div class="wall" id="wall"></div>
-    <div class="stage-bar" id="stage-bar"></div>
   </section>
 
-  <aside class="queue" aria-label="Summary and alarms">
-    <div class="sum" id="sum"></div>
-    <div class="brief" id="brief" hidden>
-      <div class="brief-head">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
-        <h4>Shift briefing</h4>
-        <span class="muted" id="brief-at"></span>
-        <button class="icon-btn small" id="brief-refresh" title="Write a new briefing now" aria-label="Refresh the briefing">
-          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
-        </button>
-      </div>
-      <div class="brief-body" id="brief-body"></div>
-      <a class="brief-more" id="brief-more">Ask a follow-up ›</a>
-    </div>
+  <aside class="queue" aria-label="Alarms and shift briefing">
     <div class="queue-head">
       <h2>Alarms</h2>
       <div class="counts">
@@ -106,6 +91,18 @@
       <summary>Cleared <span id="count-clear">0</span></summary>
       <div id="history"></div>
     </details>
+    <div class="brief" id="brief" hidden>
+      <div class="brief-head">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+        <h4>Shift briefing</h4>
+        <span class="muted" id="brief-at"></span>
+        <button class="icon-btn small" id="brief-refresh" title="Write a new briefing now" aria-label="Refresh the briefing">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+        </button>
+      </div>
+      <div class="brief-body" id="brief-body"></div>
+      <a class="brief-more" id="brief-more">Ask a follow-up ›</a>
+    </div>
     <div class="attrib">Footage: MEVA dataset by Kitware Inc. and IARPA (CC-BY-4.0). Describes people; never identifies them.</div>
   </aside>
 </main>
@@ -190,8 +187,7 @@
 <template id="tpl-tile">
   <article class="tile">
     <div class="frame">
-      <img alt="">
-      <svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
+      <div class="pic"><img alt=""><svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div>
       <div class="banner"><span class="pulse"></span><span class="banner-text">Person in zone</span></div>
       <div class="people"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg><span></span></div>
       <div class="offline">No signal</div>
@@ -200,7 +196,6 @@
       <span class="cam-id"></span>
       <span class="cam-name"></span>
       <span class="mode"></span>
-      <span class="live"><i></i><span class="fps"></span></span>
     </footer>
   </article>
 </template>

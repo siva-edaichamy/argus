@@ -30,7 +30,7 @@ It is a Broadcom/Tanzu demo for a US Federal agency to highlight the art of the 
 4. **Handoff.** Someone leaves the bus lot (cam6) and arrives at the station entrance (cam7). The alarm shows "possibly seen next on Bus station entrance" with the other camera's crop, and an alarm the person raises there joins the same incident.
 5. **The security officer acts.** Acknowledge, then clear. Every step lands in the audit trail.
 6. **Ask.** The shift briefing already sits beside the alarms. Type in the header bar: "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
-7. **Stack view.** The architecture on one page, with live numbers.
+7. **How it works.** The architecture on one page, with live numbers.
 
 ## Non-negotiables
 
@@ -180,15 +180,17 @@ The zone editor is the source of truth:
 
 **Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor; a handoff is recorded as `followed`. An alarm carries an `incident_id` (its own id unless a handoff linked it) and a trail of handoff steps, with the other camera's crop until the alarm is cleared.
 
-**Console views.**
-- **Console**, three panes:
-  - left *Standby*: idle cameras, stepping every 5 s;
-  - middle *Active*: cameras with someone in a zone, rotating every 8 s. An alarmed camera takes the front and stays; two or more alarms show side by side;
-  - right: summary, the shift briefing card, and the alarm queue.
-- **Grid**: every camera.
-- **Dashboard**: site summary with drill-down per camera.
-- **Zones**: the editor; a policy can be applied to many cameras.
-- **Stack**: box-and-arrow architecture with live numbers, the model table and Guardrails.
+**Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
+- **Live**, three panes:
+  - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over either pane pauses it. A camera with someone in a zone takes the centre and stays, held 8 s after they leave; several show side by side. An alarm never waits on the patrol animation;
+  - left: the other cameras (*Up next*), still sliding during an alarm;
+  - right: the alarm queue first, then the shift briefing;
+  - an *All cameras* button swaps the patrol for a grid of every camera; the alarm queue stays.
+- **Activity**: site summary with drill-down per camera.
+- **Zones**: the editor; a *schedule & sensitivity* (stored as a policy) can be applied to many cameras.
+- **How it works** (the Stack view): box-and-arrow architecture with live numbers, the model table and Guardrails.
+
+Keep engineering numbers (fps, detector ms, latency, confidence, pixel heights) off the security officer's surfaces: they live in How it works, Activity, and the folded *Technical* section of an alarm's detail view. The header has one system-status chip (details in its tooltip). Each picture keeps its camera's own shape (`size` from ag-vision), letterboxed in the tile.
 
 **Ask.** One read-only chat agent (`agent.py`):
 - It runs Gemma 4 26B with tool calling, `reasoning_effort=none`, and a prompt that tells it to use its tools first.
@@ -203,7 +205,7 @@ The zone editor is the source of truth:
 **Wall video.** The browser never talks to ag-vision; the console relays frames at `/api/cams/{cam}/snapshot.jpg`. Viewers share a frame fetched in the last 50 ms.
 - Each tile pulls frames in a loop, one request at a time, because browsers allow about 6 connections per host.
 - About 10 fps on the local machine, 3 fps for remote viewers.
-- The wall pauses on the Dashboard, Zones and Stack views.
+- The wall pauses on the Activity, Zones and How it works views.
 - UI files are served with `Cache-Control: no-cache`.
 
 ## Data (Greenplum)

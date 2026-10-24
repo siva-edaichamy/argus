@@ -28,7 +28,7 @@ function policySummary(p) {
   if (!p) return "";
   const s = p.schedule || {};
   const when = s.mode === "window" ? `${s.start}–${s.end}${(s.days || []).length < 7 ? " · " + s.days.map((d) => DAYS[d]).join(" ") : ""}` : "always armed";
-  const extra = [p.dwell_s ? `dwell ${p.dwell_s} s` : "", p.min_height_px ? `≥ ${p.min_height_px} px` : "", p.min_score ? `conf ≥ ${p.min_score}` : ""].filter(Boolean);
+  const extra = [p.dwell_s ? `alarm after ${p.dwell_s} s` : "", p.min_height_px ? `people ≥ ${p.min_height_px} px` : "", p.min_score ? `confidence ≥ ${p.min_score}` : ""].filter(Boolean);
   return [when, ...extra].join(" · ");
 }
 
@@ -48,6 +48,7 @@ $("#zed-cams").addEventListener("click", (e) => { const b = e.target.closest("[d
 function selectCam(cam) {
   Z.cam = cam; Z.sel = null; Z.draft = null; Z.drawing = []; setMode("select");
   feed($("#zed-img"), cam, true);  // pulled frame by frame like the wall, through the console
+  zedFrame.style.setProperty("--ar", camAspect(S.cameras.find((c) => c.cam === cam)));
   renderAll();
 }
 
@@ -116,8 +117,9 @@ function editZone(id) {
 
 function renderCanvas() {
   const others = camZones().filter((z) => z.zone_id !== Z.sel);
-  let svg = zoneMarkup(others.map((z) => ({ ...z, id: z.zone_id })));
-  if (Z.draft) svg += zoneMarkup([{ ...Z.draft, id: Z.sel === "new" ? "draft" : Z.sel }], { sel: Z.sel === "new" ? "draft" : Z.sel });
+  const ar = camAspect(S.cameras.find((c) => c.cam === Z.cam));
+  let svg = zoneMarkup(others.map((z) => ({ ...z, id: z.zone_id })), { ar });
+  if (Z.draft) svg += zoneMarkup([{ ...Z.draft, id: Z.sel === "new" ? "draft" : Z.sel }], { sel: Z.sel === "new" ? "draft" : Z.sel, ar });
   if (Z.drawing.length) {
     const pts = Z.drawing.map(([x, y]) => `${x},${y}`).join(" ");
     svg += Z.mode === "tripwire" || Z.drawing.length < 3 ? `<polyline class="draft" points="${pts}" fill="none"/>` : `<polygon class="draft" points="${pts}"/>`;
@@ -148,7 +150,7 @@ function renderForm() {
     const d = Z.draft, pols = Z.data?.policies || [];
     body = `<div class="fld">Name<input type="text" id="zf-name" maxlength="60" value="${esc(d.name)}"></div>
       <div class="fld">Kind<div style="color:var(--on-ground);font-size:13.5px">${KIND_LABEL[d.kind]}${d.kind === "tripwire" ? " · alarms when someone crosses toward the arrow" : d.kind === "exclusion" ? " · people here are ignored" : " · alarms after someone stays inside"}</div></div>
-      ${d.kind !== "exclusion" ? `<div class="fld">Policy (shared settings)<select id="zf-policy">${pols.map((p) => `<option value="${p.policy_id}" ${p.policy_id === d.policy_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+      ${d.kind !== "exclusion" ? `<div class="fld">Schedule &amp; sensitivity<select id="zf-policy">${pols.map((p) => `<option value="${p.policy_id}" ${p.policy_id === d.policy_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
         <span>${esc(policySummary(policy(d.policy_id)))}</span></div>` : ""}
       ${d.kind === "tripwire" ? `<div class="acts" style="margin-bottom:10px"><button class="btn ghost" id="zf-flip">⇅ Flip protected side</button></div>` : ""}
       <label class="chk"><input type="checkbox" id="zf-enabled" ${d.enabled ? "checked" : ""}> Armed (uncheck to switch this zone off)</label>
@@ -206,30 +208,31 @@ async function deleteZone() {
 /* ---------- policies ---------- */
 function renderPolicies() {
   const pols = Z.data?.policies || [], zones = Z.data?.zones || [];
-  const p = Z.policySel === "new" ? { policy_id: null, name: "New policy", schedule: { mode: "always" }, dwell_s: 1, min_height_px: 0, min_score: 0 } : policy(Z.policySel);
+  const p = Z.policySel === "new" ? { policy_id: null, name: "New schedule", schedule: { mode: "always" }, dwell_s: 1, min_height_px: 0, min_score: 0 } : policy(Z.policySel);
   const usedBy = (id) => zones.filter((z) => z.policy_id === id);
   let form = "";
   if (p) {
     const s = p.schedule || { mode: "always" }, days = s.days || [0, 1, 2, 3, 4, 5, 6];
     form = `<div style="border-top:1px solid var(--glass-sep);margin-top:10px;padding-top:10px">
-      <div class="fld">Policy name<input type="text" id="pf-name" maxlength="60" value="${esc(p.name)}"></div>
+      <div class="fld">Name<input type="text" id="pf-name" maxlength="60" value="${esc(p.name)}"></div>
       <div class="fld">Armed<select id="pf-mode"><option value="always" ${s.mode !== "window" ? "selected" : ""}>Always</option><option value="window" ${s.mode === "window" ? "selected" : ""}>On a schedule</option></select></div>
       <div id="pf-window" ${s.mode === "window" ? "" : "hidden"}>
         <div class="row2"><div class="fld">From<input type="time" id="pf-start" value="${s.start || "18:00"}"></div><div class="fld">Until<input type="time" id="pf-end" value="${s.end || "06:00"}"></div></div>
         <div class="fld">Days<div class="days">${DAYS.map((d, i) => `<label><input type="checkbox" class="pf-day" value="${i}" ${days.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div></div>
       </div>
-      <div class="row3"><div class="fld">Dwell (s)<input type="number" id="pf-dwell" min="0" max="60" step="0.5" value="${p.dwell_s}"></div>
-        <div class="fld">Min size (px)<input type="number" id="pf-minh" min="0" max="480" step="5" value="${p.min_height_px}"></div>
-        <div class="fld">Min confidence<input type="number" id="pf-mins" min="0" max="1" step="0.05" value="${p.min_score}"></div></div>
-      <div class="acts"><button class="btn gold" id="pf-save">${p.policy_id ? "Save policy" : "Create policy"}</button><button class="btn ghost" id="pf-cancel">Close</button></div>
-      ${p.policy_id ? `<div class="fld" style="margin-top:12px">Apply to every area and tripwire on these cameras
+      <div class="fld">Seconds inside before the alarm<input type="number" id="pf-dwell" min="0" max="60" step="0.5" value="${p.dwell_s}"></div>
+      <details class="adv"${p.min_height_px || p.min_score ? " open" : ""}><summary>Advanced</summary>
+        <div class="row2"><div class="fld">Ignore people shorter than (px)<input type="number" id="pf-minh" min="0" max="480" step="5" value="${p.min_height_px}"></div>
+        <div class="fld">Minimum detector confidence<input type="number" id="pf-mins" min="0" max="1" step="0.05" value="${p.min_score}"></div></div></details>
+      <div class="acts"><button class="btn gold" id="pf-save">${p.policy_id ? "Save" : "Create"}</button><button class="btn ghost" id="pf-cancel">Close</button></div>
+      ${p.policy_id ? `<div class="fld" style="margin-top:12px">Use it for every area and tripwire on these cameras
         <div class="camchecks">${S.cameras.map((c) => `<label><input type="checkbox" class="pf-cam" value="${c.cam}"><span>${c.cam.replace("cam", "CAM ")}</span></label>`).join("")}</div>
         <div class="acts"><button class="btn ghost" id="pf-apply">Apply to selected cameras</button></div></div>
-        <p class="note">Editing this policy changes ${usedBy(p.policy_id).length} zone${usedBy(p.policy_id).length === 1 ? "" : "s"} on ${new Set(usedBy(p.policy_id).map((z) => z.cam_id)).size} camera(s) at once.</p>` : ""}
+        <p class="note">Editing this changes ${usedBy(p.policy_id).length} zone${usedBy(p.policy_id).length === 1 ? "" : "s"} on ${new Set(usedBy(p.policy_id).map((z) => z.cam_id)).size} camera(s) at once.</p>` : ""}
       ${Z.pmsg ? `<div class="msgline ${Z.pmsg.startsWith("!") ? "err" : "ok"}">${esc(Z.pmsg.replace(/^!/, ""))}</div>` : ""}
     </div>`;
   }
-  $("#zed-policies").innerHTML = `<h3>Policies <span class="legend"><a href="#" id="pf-new" style="color:var(--dos-gold);text-decoration:none">+ New</a></span></h3>
+  $("#zed-policies").innerHTML = `<h3>Schedules &amp; sensitivity <span class="legend"><a href="#" id="pf-new" style="color:var(--dos-gold);text-decoration:none">+ New</a></span></h3>
     <div class="plist">${pols.map((x) => { const u = usedBy(x.policy_id); return `<div class="p ${x.policy_id === Z.policySel ? "on" : ""}" data-psel="${x.policy_id}">
       <b>${esc(x.name)}</b><div>${esc(policySummary(x))}</div><div>${u.length} zone${u.length === 1 ? "" : "s"}${u.length ? " · " + [...new Set(u.map((z) => z.cam_id))].join(", ") : ""}</div></div>`; }).join("")}</div>${form}`;
 }
@@ -254,7 +257,7 @@ async function savePolicy() {
   try {
     const isNew = Z.policySel === "new";
     const out = await send(isNew ? "POST" : "PUT", isNew ? "/api/policies" : `/api/policies/${Z.policySel}`, policyBody());
-    Z.policySel = out.policy_id; Z.pmsg = `Saved. Every zone using “${out.name}” is updated.`;
+    Z.policySel = out.policy_id; Z.pmsg = `Saved. Every zone using “${out.name}” now follows it.`;
     await loadZones(); renderAll(); watchApplied();
   } catch (e) { Z.pmsg = "!" + e.message; renderPolicies(); }
 }
@@ -280,7 +283,7 @@ function renderStatus() {
   if (!Z.data) return;
   const v = Z.data.version, a = Z.data.applied || {}, ok = S.cameras.filter((c) => a[c.cam] === v).length;
   $("#zed-status").innerHTML = ok === S.cameras.length
-    ? `<span class="ok">✓ Live on all ${ok} cameras</span><span>config version ${new Date(v).toLocaleTimeString([], { hour12: false })}</span>`
+    ? `<span class="ok">✓ Live on all ${ok} cameras</span>`
     : `<span class="wait">Applying… ${ok}/${S.cameras.length} cameras running the latest zones</span>`;
 }
 

@@ -22,24 +22,34 @@ root.dataset.theme = store.get("ag-theme", "dark");
 $("#btn-theme").onclick = () => { root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"; store.set("ag-theme", root.dataset.theme); };
 
 let currentView = "console";
+let gridOn = store.get("ag-grid", "0") === "1";  // Live view: every camera at once instead of the patrol
 function setView(v) {
-  v = { wall: "console", split: "grid" }[v] || v;  // names before 2026-10-23
+  if (v === "grid" || v === "split") gridOn = true;  // Grid was its own tab before 2026-10-24
+  v = { wall: "console", grid: "console", split: "console" }[v] || v;
   currentView = v;
   const dashOn = v === "dash", zedOn = v === "zones", stackOn = v === "stack";
   $(".layout").hidden = dashOn || zedOn || stackOn;
   $("#dash").hidden = !dashOn;
   $("#zed").hidden = !zedOn;
   $("#stack").hidden = !stackOn;
-  $(".layout").classList.toggle("grid", v === "grid");
-  for (const k of ["console", "grid", "dash", "zones", "stack"]) $(`#view-${k}`).classList.toggle("on", v === k);
+  setGrid(gridOn);
+  for (const k of ["console", "dash", "zones", "stack"]) $(`#view-${k}`).classList.toggle("on", v === k);
   pauseWall(dashOn || zedOn || stackOn);
   if (zedOn && window.zedShow) window.zedShow();
   if (stackOn && window.stackShow) window.stackShow();
-  if (S.cameras.length) layoutTiles();
   if (dashOn && window.dashShow) window.dashShow();
-  if (v === "console") loadSum();
   store.set("ag-view", v);
 }
+function setGrid(on) {
+  gridOn = on;
+  $(".layout").classList.toggle("grid", on);
+  $("#btn-grid").classList.toggle("on", on);
+  $("#btn-grid span").textContent = on ? "Patrol" : "All cameras";
+  $("#btn-grid").title = on ? "Back to one large camera, with the others up next" : "Show every camera at once";
+  store.set("ag-grid", on ? "1" : "0");
+  if (S.cameras.length) layoutTiles();
+}
+$("#btn-grid").onclick = () => setGrid(!gridOn);
 // Live video: each tile pulls the newest frame in a loop, one request in flight, instead of holding an
 // MJPEG stream open. Browsers allow ~6 connections per host, so with 7+ cameras one stream would never
 // start. The wall pauses on the views that don't show it.
@@ -74,7 +84,6 @@ function pauseWall(paused) {
   if (!paused) for (const [cam, t] of tiles) feed($("img", t), cam);
 }
 $("#view-console").onclick = () => setView("console");
-$("#view-grid").onclick = () => setView("grid");
 $("#view-zones").onclick = () => setView("zones");
 $("#view-stack").onclick = () => setView("stack");
 $("#view-dash").onclick = () => setView("dash");
@@ -110,24 +119,27 @@ function makeTile(cam, big = false) {
   t.dataset.cam = cam.cam;
   $(".cam-id", t).textContent = cam.cam.replace("cam", "CAM ");
   $(".cam-name", t).textContent = cam.name;
-  const mode = $(".mode", t); mode.textContent = cam.mode.toUpperCase(); mode.classList.toggle("ir", cam.mode === "ir");
+  const mode = $(".mode", t); mode.textContent = cam.mode === "ir" ? "Thermal" : ""; mode.hidden = cam.mode !== "ir"; mode.classList.add("ir");
   const img = $("img", t);
   requestAnimationFrame(() => { if (big || !wallPaused) feed(img, cam.cam, big); });  // once the tile is on the page
   $("img", t).alt = `${cam.name} live`;
-  $(".zones", t).innerHTML = zoneMarkup(cam.zones);
-  t.dataset.zv = cam.zones_version;
+  t.style.setProperty("--ar", camAspect(cam));
+  $(".zones", t).innerHTML = zoneMarkup(cam.zones, { ar: camAspect(cam) });
+  t.dataset.zv = `${cam.zones_version}:${camAspect(cam)}`;
   if (!big) t.onclick = () => openModal({ cam: cam.cam });
   return t;
 }
 
 /* Zone overlays, shared by every view. Area = gold dashed polygon, exclusion = grey dotted,
-   tripwire = solid line with an arrow pointing to the protected side. Coordinates are normalised. */
-const ASPECT = 704 / 480;
-function wireArrow([[x1, y1], [x2, y2]], dir) {
-  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = (x2 - x1) * ASPECT, dy = y2 - y1;
+   tripwire = solid line with an arrow pointing to the protected side. Coordinates are normalised, so the
+   arrow needs the shape of the picture it is drawn on to come out square to the line. */
+const SD_ASPECT = 704 / 480;
+const camAspect = (cam) => (cam?.size?.[0] && cam.size[1] ? cam.size[0] / cam.size[1] : SD_ASPECT);
+function wireArrow([[x1, y1], [x2, y2]], dir, ar = SD_ASPECT) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2, dx = (x2 - x1) * ar, dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1, nx = (dy / len) * dir, ny = (-dx / len) * dir;  // on-screen left of p1->p2
-  const L = 0.07, tx = mx + (nx * L) / ASPECT, ty = my + ny * L, hx = (nx * 0.025) / ASPECT, hy = ny * 0.025;
-  const px = (-ny * 0.022) / ASPECT, py = nx * 0.022;
+  const L = 0.07, tx = mx + (nx * L) / ar, ty = my + ny * L, hx = (nx * 0.025) / ar, hy = ny * 0.025;
+  const px = (-ny * 0.022) / ar, py = nx * 0.022;
   return `M${mx},${my}L${tx},${ty}M${tx - hx + px},${ty - hy + py}L${tx},${ty}L${tx - hx - px},${ty - hy - py}`;
 }
 function zoneMarkup(zones, opts = {}) {
@@ -136,7 +148,7 @@ function zoneMarkup(zones, opts = {}) {
     const cls = `${kind}${opts.sel === id ? " sel" : ""}${z.enabled === false ? " off" : ""}`;
     if (kind === "tripwire" && pts.length === 2) {
       return `<g class="wire ${cls}" data-zone="${id}"><line x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/>
-        <line class="hit" x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/><path class="arrow" d="${wireArrow(pts, z.direction || 1)}"/></g>`;
+        <line class="hit" x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}"/><path class="arrow" d="${wireArrow(pts, z.direction || 1, opts.ar)}"/></g>`;
     }
     return `<polygon class="${cls}" data-zone="${id}" points="${pts.map(([x, y]) => `${x},${y}`).join(" ")}"/>`;
   }).join("");
@@ -144,126 +156,117 @@ function zoneMarkup(zones, opts = {}) {
 
 function buildWall() {
   const wall = $("#wall");
-  wall.innerHTML = ""; $("#reel").innerHTML = ""; tiles.clear();
-  for (const cam of S.cameras) { const t = makeTile(cam); tiles.set(cam.cam, t); wall.appendChild(t); }
-  wall.appendChild(h("section", "spot", "")).id = "spot";
-  pauseWall(currentView === "dash");
+  finishStep(); wall.innerHTML = ""; $("#reel").innerHTML = ""; tiles.clear();
+  for (const cam of S.cameras) { const t = makeTile(cam); tiles.set(cam.cam, t); $("#reel").appendChild(t); }
+  pauseWall(currentView !== "console");
   layoutTiles();
 }
 
-/* ---------- console layout: standby (left) / active carousel (middle) ----------
-   A camera is active while someone is in a protected zone, held 8 s after they leave so it doesn't bounce
-   between panes. Each camera has exactly one tile (one MJPEG stream) that moves between panes. */
-const ACTIVE_HOLD_MS = 8000, ROTATE_MS = 8000, STEP_MS = 5000;
-const stage = { cam: null, since: 0, pinUntil: 0, lit: new Set(), key: "" };
+/* ---------- Live view: patrol (one large camera, the rest up next) ----------
+   Quiet: the centre shows one camera; every PATROL_MS the column on the left slides up one place and its
+   top camera takes the centre, so every view gets a turn in case detection misses something (user,
+   2026-10-24). The mouse over either pane pauses it. Someone in a protected zone: that camera takes the
+   centre and stays (several side by side), held 8 s after they leave so it doesn't bounce. Each camera
+   has exactly one tile (one feed) that moves between the panes. */
+const HOLD_MS = 8000, PATROL_MS = 12000, SLIDE_MS = 1200, FADE_MS = 650;
+const patrol = { cam: null, next: Date.now() + PATROL_MS, busy: false, swap: false, timers: [] };
 
-// Active = someone inside a protected zone (user, 2026-10-23), held 8 s after they leave.
-// People merely in view keep the blue highlight but stay on Standby.
 const zoneAt = {};
 function isActive(c) {
   if (S.occupied[c.cam]) zoneAt[c.cam] = Date.now();
-  return Date.now() - (zoneAt[c.cam] || 0) < ACTIVE_HOLD_MS;
+  return Date.now() - (zoneAt[c.cam] || 0) < HOLD_MS;
+}
+// Cameras for the centre: everyone in a zone now; else the one someone left most recently (within 8 s).
+function focusCams() {
+  const active = S.cameras.filter(isActive), lit = active.filter((c) => S.occupied[c.cam]);
+  if (lit.length) return lit.map((c) => c.cam);
+  return active.sort((a, b) => zoneAt[b.cam] - zoneAt[a.cam]).slice(0, 1).map((c) => c.cam);
 }
 
 function layoutTiles() {
-  const wall = $("#wall"), reel = $("#reel"), spot = $("#spot");
-  if (!spot) return;
-  if (currentView === "grid") {
-    for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.insertBefore(t, spot); }
-    wall.classList.remove("multi", "no-active");
-    wall.dataset.n = S.cameras.length;
+  const wall = $("#wall"), reel = $("#reel");
+  if (!tiles.size) return;
+  if (gridOn) {
+    finishStep();
+    for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.appendChild(t); }
+    wall.classList.remove("multi"); wall.dataset.n = S.cameras.length;
+    $("#stage-title").textContent = "All cameras";
+    $("#stage-sub").textContent = Object.keys(S.occupied).length ? "" : "zones clear";
     return;
   }
-  const active = S.cameras.filter(isActive), idle = S.cameras.filter((c) => !isActive(c));
-  for (const c of active) { const t = tiles.get(c.cam); if (t.parentNode !== wall) wall.insertBefore(t, spot); }
-  for (const c of idle) { const t = tiles.get(c.cam); if (t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); } }
-  $("#strip-sub").textContent = idle.length ? `${idle.length} camera${idle.length > 1 ? "s" : ""} · zones clear` : "all cameras in alarm";
-  if (!idle.length && !reel.querySelector(".strip-empty")) reel.appendChild(h("div", "strip-empty", "Every camera has someone in a protected zone."));
-  if (idle.length) reel.querySelector(".strip-empty")?.remove();
-  runStage(active);
+  const focus = focusCams();
+  if (patrol.busy && patrol.swap) {     // mid-swap of the centre camera
+    if (!focus.length) return;          // finishStep() places the tiles
+    finishStep();                       // an alarm never waits on the patrol's animation
+  }
+  if (!tiles.has(patrol.cam)) patrol.cam = reel.querySelector(".tile")?.dataset.cam || S.cameras[0].cam;
+  const centre = new Set(focus.length ? focus : [patrol.cam]);
+  for (const c of S.cameras) {
+    const t = tiles.get(c.cam);
+    if (centre.has(c.cam)) { if (t.parentNode !== wall) wall.appendChild(t); t.classList.add("front"); }
+    else if (t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); }
+  }
+  wall.classList.toggle("multi", centre.size > 1);
+  wall.style.setProperty("--n", Math.min(centre.size, 2));
+  const lit = focus.filter((id) => S.occupied[id]);
+  $("#stage-title").textContent = focus.length ? "Person in zone" : "Patrol";
+  $("#stage-title").classList.toggle("crit", focus.length > 0);
+  $("#stage-sub").textContent = lit.length > 1 ? `${lit.length} cameras` : focus.length && !lit.length ? "just left the zone" : focus.length ? "" : "zones clear";
+  $("#strip-title").textContent = focus.length ? "Other cameras" : "Up next";
+  const empty = reel.querySelector(".strip-empty");
+  if (!reel.querySelector(".tile") && !empty) reel.appendChild(h("div", "strip-empty", "Every camera has someone in a protected zone."));
+  if (reel.querySelector(".tile") && empty) empty.remove();
 }
 
-function runStage(active) {
-  const wall = $("#wall"), now = Date.now();
-  const ids = active.map((c) => c.cam), lit = ids.filter((id) => S.occupied[id]);
-  for (const id of lit) if (!stage.lit.has(id)) { stage.cam = id; stage.since = now; stage.pinUntil = now + 10000; } // new alarm: front now
-  stage.lit = new Set(lit);
-  wall.classList.toggle("no-active", !ids.length);  // not "empty": that class is the queue placeholder
-  // Two or more cameras in alarm: side by side. An alarm is never rotated off screen.
-  const multi = lit.length >= 2;
-  wall.classList.toggle("multi", multi);
-  wall.style.setProperty("--n", Math.min(lit.length, 2));
-  let front;
-  if (multi) front = new Set(lit);
-  else {
-    // an alarmed camera always beats a non-alarmed one, whatever pin or rotation is in force
-    if (!ids.includes(stage.cam) || (lit.length && !lit.includes(stage.cam))) { stage.cam = lit[0] || ids[0] || null; stage.since = now; }
-    else if (!lit.includes(stage.cam) && now > stage.pinUntil && now - stage.since > ROTATE_MS && ids.length > 1) {
-      stage.cam = lit[0] || ids[(ids.indexOf(stage.cam) + 1) % ids.length]; stage.since = now;
-    }
-    front = new Set(stage.cam ? [stage.cam] : []);
-  }
-  for (const id of ids) tiles.get(id).classList.toggle("front", front.has(id));
-  $("#stage-sub").textContent = !ids.length ? "no one in a protected zone" : multi ? `${lit.length} cameras in alarm` :
-    `${ids.length} camera${ids.length > 1 ? "s" : ""}${ids.length > 1 && !lit.length ? " · rotating every 8 s" : ""}`;
-  // carousel chips: rebuilt only when the set or the front camera changes, so the progress bar runs smoothly
-  const key = ids.join() + "|" + [...front].join() + "|" + lit.join() + "|" + stage.since;
-  const bar = $("#stage-bar");
-  if (key !== stage.key) {
-    stage.key = key;
-    const rotating = !multi && ids.length > 1 && !lit.includes(stage.cam);
-    const dur = Math.max(ROTATE_MS, stage.pinUntil - now);
-    bar.innerHTML = active.map((c) => `<button data-stage="${c.cam}" class="${front.has(c.cam) ? "on" : ""} ${S.occupied[c.cam] ? "lit" : ""}">
-      <span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${esc(c.name)}<span class="n" data-n="${c.cam}"></span>
-      ${rotating && front.has(c.cam) ? `<i class="prog" style="animation-duration:${dur}ms"></i>` : ""}</button>`).join("");
-  }
-  for (const el of bar.querySelectorAll("[data-n]")) {
-    const id = el.dataset.n, n = seenAt[id]?.n || 0;
-    el.textContent = S.occupied[id] ? "· in zone" : n ? `· ${n}` : "";
-  }
+// One patrol step: the column slides up one tile; when quiet, its top camera fades into the centre and the
+// centre camera goes to the bottom of the column.
+let hoverPause = false;
+for (const sel of ["#strip-view", "#wall"]) {
+  $(sel).addEventListener("mouseenter", () => { hoverPause = true; });
+  $(sel).addEventListener("mouseleave", () => { hoverPause = false; patrol.next = Math.max(patrol.next, Date.now() + 3000); });
 }
-
-$("#stage-bar").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-stage]"); if (!b) return;
-  stage.cam = b.dataset.stage; stage.since = Date.now(); stage.pinUntil = Date.now() + 20000; // operator's pick holds 20 s
-  layoutTiles();
-});
-
-// Standby column: step one camera every 5 s so different cameras come into view; pause under the mouse.
-let reelHover = false;
-$("#strip-view").addEventListener("mouseenter", () => { reelHover = true; });
-$("#strip-view").addEventListener("mouseleave", () => { reelHover = false; });
 setInterval(() => {
-  const reel = $("#reel"), view = $("#strip-view"), first = reel.firstElementChild;
-  if (currentView !== "console" || reelHover || !first || !first.classList.contains("tile")) return;
-  if (reel.scrollHeight <= view.clientHeight + 4) return; // everything already fits
-  const step = first.offsetHeight + 10;
-  reel.style.transition = "transform .7s ease"; reel.style.transform = `translateY(-${step}px)`;
-  setTimeout(() => { reel.style.transition = "none"; reel.style.transform = ""; if (first.parentNode === reel) reel.appendChild(first); }, 720);
-}, STEP_MS);
+  if (currentView !== "console" || gridOn || hoverPause || patrol.busy || Date.now() < patrol.next) return;
+  patrol.next = Date.now() + PATROL_MS;
+  const reel = $("#reel"), view = $("#strip-view"), first = reel.querySelector(".tile");
+  if (!first) return;
+  const quiet = !focusCams().length, slides = reel.scrollHeight > view.clientHeight + 4;
+  patrol.busy = true; patrol.swap = quiet;
+  if (slides) { reel.style.transition = `transform ${SLIDE_MS}ms ease-in-out`; reel.style.transform = `translateY(-${first.offsetHeight + 10}px)`; }
+  patrol.timers.push(setTimeout(() => {
+    reel.style.transition = "none"; reel.style.transform = "";
+    if (!quiet) { if (first.parentNode === reel) reel.appendChild(first); finishStep(); return; }
+    const out = tiles.get(patrol.cam);
+    patrol.cam = first.dataset.cam;
+    $("#wall").appendChild(first);
+    requestAnimationFrame(() => { first.classList.add("front"); out?.classList.remove("front"); });  // cross-fade
+    patrol.timers.push(setTimeout(finishStep, FADE_MS));
+  }, slides ? SLIDE_MS : 0));
+}, 500);
+function finishStep() {
+  if (!patrol.busy) return;
+  patrol.timers.forEach(clearTimeout); patrol.timers = [];
+  const reel = $("#reel"); reel.style.transition = "none"; reel.style.transform = "";
+  patrol.busy = patrol.swap = false;
+  layoutTiles();
+}
 
-/* ---------- right pane summary ---------- */
-let sumHour = null;
-async function loadSum() {
-  try { const r = await fetch("/api/dash/summary?minutes=60"); if (r.ok) { sumHour = (await r.json()).summary.totals; renderSum(); } } catch {}
+/* ---------- system status: one chip; the details are in its tooltip ---------- */
+function renderSystem() {
+  const n = S.cameras.length, live = S.cameras.filter((c) => c.state === "live").length;
+  const dets = S.cameras.filter((c) => c.detector && c.state === "live").map((c) => c.det_ms);
+  const det = dets.length ? `${Math.round(dets.reduce((a, b) => a + b, 0) / dets.length)} ms` : "off";
+  const problems = [
+    !n ? "No cameras" : live < n ? `${n - live} camera${n - live > 1 ? "s" : ""} offline` : "",
+    n && live && !dets.length ? "Detector offline" : "",
+    !S.system.bus ? "Event bus offline" : "",
+  ].filter(Boolean);
+  const chip = $("#chip-sys");
+  chip.classList.toggle("ok", !problems.length); chip.classList.toggle("bad", problems.length > 0);
+  $("span", chip).textContent = problems[0] || "System OK";
+  chip.title = `${live}/${n} cameras live · person detector ${det} per frame · event bus ${S.system.bus ? "connected" : "offline"}\nClick for how it works`;
 }
-setInterval(() => { if (currentView === "console") loadSum(); }, 30000);
-function renderSum() {
-  const live = S.cameras.filter((c) => c.state === "live").length;
-  const active = S.cameras.filter(isActive).length;
-  const inView = S.cameras.reduce((n, c) => n + (c.state === "live" ? c.tracks || 0 : 0), 0);
-  const open = S.alarms.filter((a) => a.state !== "CLEARED").length;
-  const fmtS = (v) => v == null ? "—" : `${v.toFixed(v < 10 ? 1 : 0)} s`;
-  const t = sumHour || {};
-  $("#sum").innerHTML = `<div class="sum-live">
-      <div class="blue"><b>${inView}</b><span>people in view</span></div>
-      <div><b>${active}<small style="font-size:13px;color:var(--on-ground-2)">/${live}</small></b><span>cameras active</span></div>
-      <div class="${open ? "crit" : ""}"><b>${open}</b><span>open alarms</span></div></div>
-    <div class="sum-hour"><h4>Last hour <a id="sum-dash">Dashboard ›</a></h4>
-      <div><span>Zone entries</span><b>${t.zone_entries ?? "—"}</b></div><div><span>Alarms</span><b>${t.alarms ?? "—"}</b></div>
-      <div><span>Alarm latency</span><b>${fmtS(t.median_latency_s)}</b></div><div><span>Time to ack</span><b>${fmtS(t.median_time_to_ack_s)}</b></div></div>`;
-}
-document.addEventListener("click", (e) => { if (e.target.closest("#sum-dash")) setView("dash"); });
+$("#chip-sys").onclick = () => setView("stack");
 
 function tileState(t, cam) {
   const open = S.alarms.find((a) => a.cam_id === cam.cam && a.state === "NEW");
@@ -271,7 +274,8 @@ function tileState(t, cam) {
   t.classList.toggle("lit", lit);
   t.classList.toggle("pending", !!open);
   t.classList.toggle("stale", cam.state !== "live");
-  if (t.dataset.zv !== String(cam.zones_version)) { $(".zones", t).innerHTML = zoneMarkup(cam.zones); t.dataset.zv = cam.zones_version; }
+  const ar = camAspect(cam), zv = `${cam.zones_version}:${ar}`;  // the picture's shape arrives with its first frame
+  if (t.dataset.zv !== zv) { t.style.setProperty("--ar", ar); $(".zones", t).innerHTML = zoneMarkup(cam.zones, { ar }); t.dataset.zv = zv; }
   // hold the highlight briefly: one missed detection frame shouldn't make the tile flicker
   const n = cam.state === "live" ? cam.tracks || 0 : 0, hold = (seenAt[cam.cam] ||= { at: 0, n: 0 });
   if (n > 0) { hold.at = Date.now(); hold.n = n; }
@@ -280,68 +284,18 @@ function tileState(t, cam) {
   if (seen) $(".people span", t).textContent = `${hold.n} ${hold.n === 1 ? "person" : "people"} in view`;
   const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
   $(".banner-text", t).textContent = a ? `Person in zone · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside}` : ""}` : "Person in zone";
-  $(".fps", t).textContent = cam.state === "live" ? `${cam.fps.toFixed(0)} fps` : cam.state;
 }
 
 function renderWall() {
   for (const cam of S.cameras) { const t = tiles.get(cam.cam); if (t) tileState(t, cam); }
-  if (currentView !== "dash") layoutTiles();
-  if (currentView === "console") renderSum();
-  const live = S.cameras.filter((c) => c.state === "live").length;
-  setChip("#chip-cams", live === S.cameras.length && live > 0, `${live}/${S.cameras.length || 5}`);
-  const dets = S.cameras.filter((c) => c.detector && c.state === "live").map((c) => c.det_ms);
-  setChip("#chip-det", dets.length > 0, dets.length ? `${Math.round(dets.reduce((a, b) => a + b, 0) / dets.length)} ms` : "off");
-  setChip("#chip-bus", S.system.bus);
-  renderSpot();
+  if (currentView === "console") layoutTiles();
+  renderSystem();
   if (window.dashLive) window.dashLive();
   if (window.stackLive) window.stackLive();
   // posture
   const p = $("#posture"), occ = Object.keys(S.occupied).length, nnew = S.alarms.filter((a) => a.state === "NEW").length;
   p.className = "posture" + (occ ? " alarm" : nnew ? " pending" : "");
   $(".posture-text", p).textContent = occ ? `Intrusion · ${occ} camera${occ > 1 ? "s" : ""}` : nnew ? `${nnew} alarm${nnew > 1 ? "s" : ""} to review` : "Perimeter secure";
-}
-
-function setChip(sel, ok, val) {
-  const c = $(sel); c.classList.toggle("ok", !!ok); c.classList.toggle("bad", !ok);
-  if (val != null) $("b", c).textContent = val;
-}
-
-function renderSpot() {
-  const spot = $("#spot"); if (!spot) return;
-  const a = S.alarms.find((x) => x.occupied && x.state !== "CLEARED") || S.alarms.find((x) => x.state === "NEW");
-  const key = a ? `${a.alarm_id}:${a.score}:${a.inside}:${a.state}:${(a.trail || []).length}` : `calm:${S.alarms.length}`;
-  if (spot.dataset.key === key && !a) return;
-  spot.dataset.key = key;
-  if (!a) {
-    const today = S.alarms.length, lat = S.alarms.map((x) => x.latency_s).filter((x) => x >= 0);
-    const med = lat.length ? lat.sort((x, y) => x - y)[Math.floor(lat.length / 2)] : null;
-    spot.innerHTML = `<h3>Site status</h3>
-      <div class="calm"><div>
-        <svg viewBox="0 0 80 80"><circle class="ring" cx="40" cy="40" r="30"/><circle class="ring b" cx="40" cy="40" r="30"/><circle class="core" cx="40" cy="40" r="7"/></svg>
-        <div class="big">All clear</div><div class="muted">No one in a protected zone</div></div></div>
-      <div class="stats">
-        <div class="stat"><b>${S.cameras.filter((c) => c.state === "live").length}</b><span>cameras live</span></div>
-        <div class="stat"><b>${today}</b><span>alarms this session</span></div>
-        <div class="stat"><b>${med == null ? "—" : med.toFixed(2) + " s"}</b><span>median alarm latency</span></div>
-      </div>`;
-    return;
-  }
-  spot.innerHTML = `<h3>${a.occupied ? "Live intrusion" : "Awaiting acknowledgment"}</h3>
-    <div class="spot-alarm">
-      <img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="person crop">
-      <div class="facts">
-        <div class="t">Person detected</div>
-        <div><b>${esc(a.cam_name)}</b></div>
-        <div class="muted">${esc(a.zones.join(", "))}</div>
-        <div class="muted">${fmtTime(a.raised_at)} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
-        <div class="muted">${a.mode === "ir" ? "Thermal: colour unavailable" : "Description pending"}</div>
-        ${trailLine(a)}
-        <div style="margin-top:auto;display:flex;gap:8px">
-          ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
-          <button class="btn" data-open="${a.alarm_id}">View</button>
-        </div>
-      </div>
-    </div>`;
 }
 
 /* ---------- following across cameras ---------- */
@@ -371,16 +325,18 @@ function trailFull(a) {
 }
 
 /* ---------- alarm queue ---------- */
+const STATE_LABEL = { NEW: "New", ACKNOWLEDGED: "Acknowledged", CLEARED: "Cleared" };
+const people = (n) => `${n} ${n > 1 ? "people" : "person"}`;
 function card(a) {
   const c = h("div", `card ${a.state}`);
   c.dataset.id = a.alarm_id;
   c.innerHTML = `<div class="thumb" style="background-image:url('/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}')"></div>
     <div>
-      <div class="t">Person detected <span class="tag ${a.state}">${a.state === "ACKNOWLEDGED" ? "ack" : a.state.toLowerCase()}</span>
-        ${a.occupied ? `<span class="tag in">in zone</span>` : ""}</div>
-      <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.cam_name)}</div>
-      <div class="meta">${esc(a.zones.join(", "))} · ${a.people} ${a.people > 1 ? "people" : "person"}</div>
-      <div class="mono">${fmtTime(a.raised_at)} · ${a.occupied ? "in zone " + since(a.raised_at) : "latency " + a.latency_s.toFixed(2) + " s"}</div>
+      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${a.occupied ? `<span class="tag in">in zone</span>` : ""}</div>
+      <div class="t">${esc(a.cam_name)}</div>
+      <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · person detected</div>
+      <div class="meta">${esc(a.zones.join(", "))} · ${people(a.people)}</div>
+      <div class="mono">${fmtTime(a.raised_at)}${a.occupied ? " · in zone " + since(a.raised_at) : ""}</div>
       ${trailLine(a)}
       <div class="acts">
         ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
@@ -431,7 +387,7 @@ function toast(a) {
       <div class="k"><span class="pulse"></span>Alarm · ${esc(a.cam_id.replace("cam", "Cam "))}${a.mode === "ir" ? " · thermal" : ""}</div>
       <div class="h">Person detected</div>
       <div class="d">${esc(a.cam_name)} — ${esc(a.zones.join(", "))}</div>
-      <div class="m">${fmtTime(a.raised_at)} · confidence ${a.score.toFixed(2)} · alarm in ${a.latency_s.toFixed(2)} s</div>
+      <div class="m">${fmtTime(a.raised_at)} · ${people(a.people)}</div>
       <div class="acts">
         <button class="btn" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>
         <button class="btn ghost" data-open="${a.alarm_id}">View camera</button>
@@ -468,24 +424,27 @@ function renderModal() {
   const a = S.alarms.find((x) => x.alarm_id === modalAlarm) || S.alarms.find((x) => x.cam_id === modalCam && x.state !== "CLEARED");
   const side = $("#modal-side");
   const rows = (pairs) => pairs.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
+  // engineering numbers stay one click away, folded; the re-render every push keeps the fold as it was
+  const tech = (pairs) => `<details class="tech"${side.querySelector(".tech")?.open ? " open" : ""}><summary>Technical</summary>${rows(pairs)}</details>`;
   if (!a) {
-    side.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam], ["Mode", c.mode === "ir" ? "Thermal (IR)" : "Day (EO)"],
-      ["Frame rate", `${c.fps} fps`], ["Detector", `${c.det_ms} ms`], ["People tracked", c.tracks],
-      ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ")]])}<p class="hedge">No open alarm on this camera.</p>`;
+    side.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam.replace("cam", "Cam ")], ["Picture", c.mode === "ir" ? "Thermal" : "Day"],
+      ["People in view", c.tracks], ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ") || "none"]])}
+      <p class="hedge">No open alarm on this camera.</p>
+      ${tech([["Frame rate", `${c.fps} fps`], ["Person detector", `${c.det_ms} ms per frame`]])}`;
     return;
   }
-  side.innerHTML = `<h3>Person detected</h3>
-    ${rows([["Alarm", a.alarm_id], ["State", a.state], ["Camera", `${a.cam_id} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
-      ["Raised", fmtTime(a.raised_at)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["People", a.people],
-      ["In zone now", a.inside], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}
+  side.innerHTML = `<h3>Person detected <span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></h3>
+    <div class="acts">
+      ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
+      ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
+    </div>
+    ${rows([["Camera", `${a.cam_id.replace("cam", "Cam ")} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
+      ["Raised", fmtTime(a.raised_at)], ["People", a.people], ["In zone now", a.inside]])}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
     ${trailFull(a)}
     <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Appearance description is added by the description step (not yet enabled)."} The system describes; it never identifies.</p>
     <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
-    <div class="acts">
-      ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
-      ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
-    </div>`;
+    ${tech([["Alarm", a.alarm_id], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}`;
 }
 
 /* ---------- actions ---------- */
@@ -523,6 +482,6 @@ async function start() {
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");
   es.onmessage = (m) => apply(JSON.parse(m.data));
-  es.onerror = () => setChip("#chip-bus", false);
+  es.onerror = () => { S.system.bus = false; renderSystem(); };
 }
 start();

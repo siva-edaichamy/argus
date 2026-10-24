@@ -189,7 +189,7 @@ function renderCam(d) {
       ${activityChart(d.timeline)}</div>
     <div class="dash-grid" style="grid-template-columns:1fr 1fr">
       <div class="panel"><h3>Alarms</h3><table class="tbl"><tr><th>Raised</th><th>State</th><th>Zone</th><th>People</th><th>To ack</th></tr>
-        ${d.alarms.map((a) => `<tr><td class="m">${fmtHM(a.raised_at)}</td><td><span class="pill ${a.state}">${a.state === "ACKNOWLEDGED" ? "ack" : a.state.toLowerCase()}</span></td>
+        ${d.alarms.map((a) => `<tr><td class="m">${fmtHM(a.raised_at)}</td><td><span class="pill ${a.state}">${STATE_LABEL[a.state] || a.state}</span></td>
           <td>${esc((a.zones || []).join(", "))}</td><td class="m">${a.people ?? "—"}</td><td class="m">${secs(a.time_to_ack_s)}</td></tr>`).join("")
           || `<tr><td colspan="5" class="muted">No alarms in this window.</td></tr>`}</table></div>
       <div class="panel"><h3>Recent zone entries</h3><table class="tbl"><tr><th>Time</th><th>Zone</th><th>Track</th><th>Size</th><th>Conf.</th></tr>
