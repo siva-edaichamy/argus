@@ -39,6 +39,7 @@ function setView(v) {
   if (stackOn && window.stackShow) window.stackShow();
   if (dashOn && window.dashShow) window.dashShow();
   store.set("ag-view", v);
+  document.body.dataset.view = v;  // the open-alarm pill hides on Live, where the Alarms pane shows the same
 }
 function setGrid(on) {
   gridOn = on;
@@ -324,6 +325,7 @@ function renderSystem() {
   chip.title = `${live}/${n} cameras live · person detector ${det} per frame · event bus ${S.system.bus ? "connected" : "offline"}\nClick for how it works`;
 }
 $("#chip-sys").onclick = () => setView("stack");
+$("#openpill").onclick = () => setView("console");
 
 function tileState(t, cam) {
   const open = S.alarms.find((a) => a.cam_id === cam.cam && a.state === "NEW");
@@ -363,7 +365,7 @@ function renderWall() {
   const open = S.alarms.filter((a) => a.state !== "CLEARED"), nnew = open.filter((a) => a.state === "NEW").length;
   p.className = "posture" + (occ ? " alarm" : "");
   $(".posture-text", p).textContent = occ ? `Zone occupied · ${occ} camera${occ > 1 ? "s" : ""}` : "Zones clear";
-  const op = $("#openpill");
+  const op = $("#openpill");  // only seen off Live (CSS): there it is the one sign that alarms are waiting
   op.hidden = !open.length;
   op.className = "openpill" + (nnew ? " new" : "");
   op.textContent = `${open.length} open alarm${open.length > 1 ? "s" : ""}${nnew ? ` · ${nnew} to acknowledge` : ""}`;
