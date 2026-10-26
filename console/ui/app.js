@@ -65,6 +65,7 @@ function feed(img, cam, always = false) {  // always: a pop-up or drill-down til
   f.on = true;
   const next = async () => {
     if ((wallPaused && !f.always) || !img.isConnected) { f.on = false; return; }
+    if (!img.offsetParent) { setTimeout(next, 1000); return; }  // hidden (the folded strip on a phone): no frames
     const t0 = performance.now();
     try {
       // the header skips ngrok's browser-warning page on shared links; harmless anywhere else
@@ -165,29 +166,66 @@ function buildWall() {
 /* ---------- Live view: patrol (one large camera, the rest up next) ----------
    Quiet: the centre shows one camera; every PATROL_MS the column on the left slides up one place and its
    top camera takes the centre, so every view gets a turn in case detection misses something (user,
-   2026-10-24). The mouse over either pane pauses it. Someone in a protected zone: that camera takes the
-   centre and stays (several side by side), held 8 s after they leave so it doesn't bounce. Each camera
-   has exactly one tile (one feed) that moves between the panes. */
-const HOLD_MS = 8000, PATROL_MS = 12000, SLIDE_MS = 1200, FADE_MS = 650;
+   2026-10-24). The mouse over either pane pauses it. Each camera has exactly one tile (one feed) that
+   moves between the panes.
+
+   Someone in a protected zone: the centre splits into a lane on top and one large camera below, and the
+   sizes never change with how many cameras are busy (user, 2026-10-26). The lane holds the other
+   cameras with someone in a zone and drifts slowly left to right; the camera that reaches the right edge
+   drops into the large view for WATCH_MS, then rejoins the lane on the left. A camera stays in the
+   rotation until HOLD_MS after its zone clears. An alarm never waits: the first busy camera goes straight
+   to the large view. */
+const HOLD_MS = 8000, PATROL_MS = 12000, SLIDE_MS = 1200, FADE_MS = 650, WATCH_MS = 30000;
 const patrol = { cam: null, next: Date.now() + PATROL_MS, busy: false, swap: false, timers: [] };
+const watch = { focus: null, lane: [], t: 0 };  // lane: cam ids left to right; t: ms of the focus camera's turn
 
 const zoneAt = {};
 function isActive(c) {
   if (S.occupied[c.cam]) zoneAt[c.cam] = Date.now();
   return Date.now() - (zoneAt[c.cam] || 0) < HOLD_MS;
 }
-// Cameras for the centre: everyone in a zone now; else the one someone left most recently (within 8 s).
-function focusCams() {
-  const active = S.cameras.filter(isActive), lit = active.filter((c) => S.occupied[c.cam]);
-  if (lit.length) return lit.map((c) => c.cam);
-  return active.sort((a, b) => zoneAt[b.cam] - zoneAt[a.cam]).slice(0, 1).map((c) => c.cam);
+// Bring the rotation up to date: quiet cameras leave, newly busy ones join the lane on the left.
+function syncWatch() {
+  const active = new Set(S.cameras.filter(isActive).map((c) => c.cam));
+  watch.lane = watch.lane.filter((id) => active.has(id));
+  if (watch.focus && !active.has(watch.focus)) watch.focus = null;
+  for (const c of S.cameras) if (active.has(c.cam) && c.cam !== watch.focus && !watch.lane.includes(c.cam)) watch.lane.unshift(c.cam);
+  if (!watch.focus && watch.lane.length) { watch.focus = watch.lane.pop(); watch.t = 0; }
 }
+// The camera in the large view while someone is in a zone (empty when quiet: the patrol has the centre).
+function focusCams() { syncWatch(); return watch.focus ? [watch.focus] : []; }
+function rotateWatch() {
+  if (!watch.focus || !watch.lane.length) return;
+  watch.lane.unshift(watch.focus);
+  watch.focus = watch.lane.pop();
+  watch.t = 0;
+  layoutTiles();
+}
+// The lane drifts one tile to the right over each turn, so the next camera reaches the edge as its turn starts.
+// Timed by the clock, not by frames: a background window gets few animation frames, but turns still run.
+let tickAt = 0;
+function watchTick() {
+  const now = performance.now(), dt = tickAt ? Math.min(now - tickAt, 1500) : 0; tickAt = now;
+  const row = $("#lane-row");
+  if (!watch.focus || currentView !== "console" || gridOn) { row.style.transform = ""; return; }
+  if (!hoverPause) watch.t += dt;
+  const first = row.querySelector(".tile"), step = first ? first.offsetWidth + 10 : 0;
+  row.style.transform = watch.lane.length ? `translateX(${(Math.min(watch.t, WATCH_MS) / WATCH_MS) * step}px)` : "";
+  if (watch.t >= WATCH_MS) { if (watch.lane.length) rotateWatch(); else watch.t = 0; }
+  const sub = !S.occupied[watch.focus] ? "just left the zone"
+    : watch.lane.length ? `${watch.lane.length + 1} cameras · next in ${Math.max(1, Math.ceil((WATCH_MS - watch.t) / 1000))} s` : "";
+  if ($("#stage-sub").textContent !== sub) $("#stage-sub").textContent = sub;
+}
+const watchFrame = () => { watchTick(); requestAnimationFrame(watchFrame); };  // smooth drift while visible
+requestAnimationFrame(watchFrame);
+setInterval(watchTick, 500);  // and the turns keep time when frames are throttled
 
 function layoutTiles() {
-  const wall = $("#wall"), reel = $("#reel");
+  const wall = $("#wall"), reel = $("#reel"), lane = $("#lane-row");
   if (!tiles.size) return;
   if (gridOn) {
     finishStep();
+    $(".center").classList.remove("watching");
     for (const c of S.cameras) { const t = tiles.get(c.cam); t.classList.remove("front"); wall.appendChild(t); }
     wall.classList.remove("multi"); wall.dataset.n = S.cameras.length;
     $("#stage-title").textContent = "All cameras";
@@ -200,28 +238,44 @@ function layoutTiles() {
     finishStep();                       // an alarm never waits on the patrol's animation
   }
   if (!tiles.has(patrol.cam)) patrol.cam = reel.querySelector(".tile")?.dataset.cam || S.cameras[0].cam;
-  const centre = new Set(focus.length ? focus : [patrol.cam]);
+  const centre = focus.length ? focus[0] : patrol.cam, queued = new Set(focus.length ? watch.lane : []);
   for (const c of S.cameras) {
     const t = tiles.get(c.cam);
-    if (centre.has(c.cam)) { if (t.parentNode !== wall) wall.appendChild(t); t.classList.add("front"); }
-    else if (t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); }
+    if (c.cam === centre) {
+      if (t.parentNode !== wall) { t.classList.remove("front"); wall.appendChild(t); requestAnimationFrame(() => t.classList.add("front")); }  // fades in
+      else t.classList.add("front");
+    } else if (!queued.has(c.cam) && t.parentNode !== reel) { t.classList.remove("front"); reel.appendChild(t); }
   }
-  wall.classList.toggle("multi", centre.size > 1);
-  wall.style.setProperty("--n", Math.min(centre.size, 2));
-  const lit = focus.filter((id) => S.occupied[id]);
-  $("#stage-title").textContent = focus.length ? "Person in zone" : "Patrol";
+  // the lane, left to right; only move a tile when its place is wrong, so the feeds don't restart
+  for (const [i, id] of (focus.length ? watch.lane : []).entries()) {
+    const t = tiles.get(id);
+    t.classList.remove("front");
+    if (lane.children[i] !== t) lane.insertBefore(t, lane.children[i] || null);
+  }
+  wall.classList.remove("multi");
+  $(".center").classList.toggle("watching", focus.length > 0);
+  $("#stage-title").textContent = focus.length ? "Zone occupied" : "Patrol";
   $("#stage-title").classList.toggle("crit", focus.length > 0);
-  $("#stage-sub").textContent = lit.length > 1 ? `${lit.length} cameras` : focus.length && !lit.length ? "just left the zone" : focus.length ? "" : "zones clear";
-  $("#strip-title").textContent = focus.length ? "Other cameras" : "Up next";
+  if (!focus.length) $("#stage-sub").textContent = "zones clear";  // while watching, watchTick keeps it current
+  $("#strip-title").textContent = `${focus.length ? "Other cameras" : "Up next"} · ${reel.querySelectorAll(".tile").length}`;
   const empty = reel.querySelector(".strip-empty");
   if (!reel.querySelector(".tile") && !empty) reel.appendChild(h("div", "strip-empty", "Every camera has someone in a protected zone."));
   if (reel.querySelector(".tile") && empty) empty.remove();
 }
 
+// Narrow screens: the other cameras fold away below the alarms and the selected feed (CSS shows the toggle).
+const stripEl = $(".strip");
+function setStrip(open) {
+  stripEl.classList.toggle("open", open); store.set("ag-strip", open ? "1" : "0");
+  $("#strip-toggle").textContent = open ? "Hide" : "Show"; $("#strip-toggle").setAttribute("aria-expanded", String(open));
+}
+setStrip(store.get("ag-strip", "0") === "1");
+$("#strip-toggle").onclick = () => setStrip(!stripEl.classList.contains("open"));
+
 // One patrol step: the column slides up one tile; when quiet, its top camera fades into the centre and the
 // centre camera goes to the bottom of the column.
 let hoverPause = false;
-for (const sel of ["#strip-view", "#wall"]) {
+for (const sel of ["#strip-view", "#wall", "#lane"]) {
   $(sel).addEventListener("mouseenter", () => { hoverPause = true; });
   $(sel).addEventListener("mouseleave", () => { hoverPause = false; patrol.next = Math.max(patrol.next, Date.now() + 3000); });
 }
@@ -282,8 +336,14 @@ function tileState(t, cam) {
   const seen = Date.now() - hold.at < 1500;
   t.classList.toggle("seen", seen);
   if (seen) $(".people span", t).textContent = `${hold.n} ${hold.n === 1 ? "person" : "people"} in view`;
+  // Each badge says one thing: red banner = someone inside a zone now; amber = an alarm still to act on.
+  // Hidden ones carry no text and are aria-hidden, so nothing reads a stale "occupied" off an idle tile.
   const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
-  $(".banner-text", t).textContent = a ? `Person in zone · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside}` : ""}` : "Person in zone";
+  $(".banner", t).setAttribute("aria-hidden", String(!lit));
+  $(".banner-text", t).textContent = !lit ? "" : a ? `Zone occupied · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside} inside` : ""}` : "Zone occupied";
+  const unclosed = S.alarms.some((x) => x.cam_id === cam.cam && x.state !== "CLEARED");
+  t.classList.toggle("has-open", unclosed);
+  $(".badge-open", t).setAttribute("aria-hidden", String(!unclosed || lit));
 }
 
 function renderWall() {
@@ -292,10 +352,15 @@ function renderWall() {
   renderSystem();
   if (window.dashLive) window.dashLive();
   if (window.stackLive) window.stackLive();
-  // posture
-  const p = $("#posture"), occ = Object.keys(S.occupied).length, nnew = S.alarms.filter((a) => a.state === "NEW").length;
-  p.className = "posture" + (occ ? " alarm" : nnew ? " pending" : "");
-  $(".posture-text", p).textContent = occ ? `Intrusion · ${occ} camera${occ > 1 ? "s" : ""}` : nnew ? `${nnew} alarm${nnew > 1 ? "s" : ""} to review` : "Perimeter secure";
+  // header: two separate facts. Occupied = someone inside a zone now; open alarms = work not yet cleared.
+  const p = $("#posture"), occ = Object.keys(S.occupied).length;
+  const open = S.alarms.filter((a) => a.state !== "CLEARED"), nnew = open.filter((a) => a.state === "NEW").length;
+  p.className = "posture" + (occ ? " alarm" : "");
+  $(".posture-text", p).textContent = occ ? `Zone occupied · ${occ} camera${occ > 1 ? "s" : ""}` : "Zones clear";
+  const op = $("#openpill");
+  op.hidden = !open.length;
+  op.className = "openpill" + (nnew ? " new" : "");
+  op.textContent = `${open.length} open alarm${open.length > 1 ? "s" : ""}${nnew ? ` · ${nnew} to acknowledge` : ""}`;
 }
 
 /* ---------- following across cameras ---------- */
@@ -306,37 +371,69 @@ function stepText(st) {
   const s = Math.round(st.walk_s);
   return st.dir === "next" ? `Possibly seen next on ${other}, ${s} s later` : `Possibly arrived from ${other}, ${s} s walk`;
 }
-function trailLine(a) {  // the card shows the latest two steps; the detail view shows them all
-  const t = a.trail || [], last = t.slice(-2);
-  return (t.length > 2 ? `<div class="meta trail">+ ${t.length - 2} earlier camera link${t.length > 3 ? "s" : ""}</div>` : "") +
-    last.map((st) => `<div class="meta trail">${st.dir === "next" ? "→" : "←"} ${stepText(st)}</div>`).join("");
+const stepAt = (st) => (st.dir === "next" ? st.arrived_at : st.left_at);
+// An alarm that stays open on a busy camera can gather dozens of links, mostly the same route again.
+// Group them by route (direction + other camera), strongest match first.
+function trailGroups(a) {
+  const g = new Map();
+  for (const st of a.trail || []) {
+    const k = `${st.dir}:${st.dir === "next" ? st.to_cam : st.from_cam}`;
+    if (!g.has(k)) g.set(k, { dir: st.dir, name: st.dir === "next" ? st.to_cam_name : st.from_cam_name, steps: [] });
+    g.get(k).steps.push(st);
+  }
+  const out = [...g.values()];
+  for (const x of out) {
+    x.steps.sort((p, q) => new Date(stepAt(p)) - new Date(stepAt(q)));
+    x.best = x.steps.reduce((b, st) => (st.similarity > b.similarity ? st : b));
+  }
+  return out.sort((p, q) => q.best.similarity - p.best.similarity);
+}
+function groupText(x) {
+  if (x.steps.length === 1) return stepText(x.steps[0]);
+  return `${x.dir === "next" ? "Possibly seen next on" : "Possibly arrived from"} ${esc(x.name)} · ${x.steps.length} possible links`;
+}
+function trailLine(a) {  // the card: one line per route, at most two
+  const g = trailGroups(a);
+  return g.slice(0, 2).map((x) => `<div class="meta trail">${x.dir === "next" ? "→" : "←"} ${groupText(x)}</div>`).join("") +
+    (g.length > 2 ? `<div class="meta trail">+ ${g.length - 2} more route${g.length > 3 ? "s" : ""}</div>` : "");
 }
 function trailFull(a) {
-  if (!(a.trail || []).length) return "";
-  const linked = S.alarms.filter((x) => x.incident_id === a.incident_id && x.alarm_id !== a.alarm_id);
-  return `<div class="trail-box"><div class="k">Followed across cameras${linked.length ? ` · incident ${esc(a.incident_id)}` : ""}</div>
-    ${a.trail.map((st) => `<div class="step">
-      <img src="/api/alarms/${a.alarm_id}/trail/${st.handoff_id}.jpg" alt="the other camera's view" onerror="this.style.visibility='hidden'">
-      <div><div>${stepText(st)}</div>
-        <div class="muted">${fmtTime(st.dir === "next" ? st.arrived_at : st.left_at)} · appearance match ${st.similarity.toFixed(2)}</div>
-        ${st.alarm_id && st.alarm_id !== a.alarm_id ? `<button class="btn ghost" data-open="${st.alarm_id}">Open that alarm</button>` : ""}</div>
-    </div>`).join("")}
+  const t = a.trail || [];
+  if (!t.length) return "";
+  const groups = trailGroups(a), strongest = [...t].sort((p, q) => q.similarity - p.similarity).slice(0, 3);
+  const linked = [...new Set(t.map((st) => st.alarm_id).filter((id) => id && id !== a.alarm_id))];
+  const row = (st, img) => `<div class="step${img ? "" : " slim"}">
+      ${img ? `<img src="/api/alarms/${a.alarm_id}/trail/${st.handoff_id}.jpg" alt="the other camera's view" onerror="this.style.visibility='hidden'">` : ""}
+      <div><div>${stepText(st)}</div><div class="muted">${fmtTime(stepAt(st))} · appearance match ${st.similarity.toFixed(2)}</div></div></div>`;
+  const alarmName = (id) => { const x = S.alarms.find((y) => y.alarm_id === id); return x ? `${esc(x.cam_name)}, ${fmtTime(x.raised_at)}` : esc(id); };
+  const span = (x) => `${fmtTime(stepAt(x.steps[0])).slice(0, 5)}–${fmtTime(stepAt(x.steps.at(-1))).slice(0, 5)}`;
+  return `<div class="trail-box"><div class="k">Followed across cameras · ${t.length} possible link${t.length > 1 ? "s" : ""}</div>
+    ${t.length > 1 ? `<div class="routes">${groups.map((x) => `<div>${x.dir === "next" ? "→" : "←"} ${groupText(x)}${x.steps.length > 1
+      ? ` <span class="muted">${span(x)}</span>` : ""}</div>`).join("")}</div>
+    <div class="sub-k">Strongest matches</div>` : ""}
+    ${strongest.map((st) => row(st, true)).join("")}
+    ${t.length > strongest.length ? `<details class="trail-all" data-fold="trail"><summary>All ${t.length} links, in time order</summary>
+      ${[...t].sort((p, q) => new Date(stepAt(p)) - new Date(stepAt(q))).map((st) => row(st, false)).join("")}</details>` : ""}
+    ${linked.length ? `<div class="linked"><span class="muted">Linked alarms</span>${linked.map((id) => `<button class="btn ghost" data-open="${id}">${alarmName(id)}</button>`).join("")}</div>` : ""}
     <p class="hedge">A possible match from clothing and build, camera layout and walking time. Confirm on the video.</p></div>`;
 }
 
 /* ---------- alarm queue ---------- */
 const STATE_LABEL = { NEW: "New", ACKNOWLEDGED: "Acknowledged", CLEARED: "Cleared" };
-const people = (n) => `${n} ${n > 1 ? "people" : "person"}`;
+// alarm.people counts tracked people who entered a zone while the alarm was open, not distinct individuals:
+// someone who leaves view and returns, or whose tracking restarts, counts again.
+const ENTRIES_TIP = "Each time a tracked person entered a zone while this alarm was open. Someone who leaves view and comes back, or whose tracking restarts, counts again.";
+const entries = (n) => `${n} zone ${n === 1 ? "entry" : "entries"} since raised`;
 function card(a) {
   const c = h("div", `card ${a.state}`);
   c.dataset.id = a.alarm_id;
   c.innerHTML = `<div class="thumb" style="background-image:url('/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}')"></div>
     <div>
-      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${a.occupied ? `<span class="tag in">in zone</span>` : ""}</div>
+      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${a.occupied ? `<span class="tag in">occupied now</span>` : ""}</div>
       <div class="t">${esc(a.cam_name)}</div>
-      <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · person detected</div>
-      <div class="meta">${esc(a.zones.join(", "))} · ${people(a.people)}</div>
-      <div class="mono">${fmtTime(a.raised_at)}${a.occupied ? " · in zone " + since(a.raised_at) : ""}</div>
+      <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.zones.join(", "))}</div>
+      <div class="meta" title="${ENTRIES_TIP}">${a.occupied ? `<b>${a.inside} inside now</b>` : "Nobody inside now"} · ${entries(a.people)}</div>
+      <div class="mono">Raised ${fmtTime(a.raised_at)}${a.state !== "CLEARED" ? " · open " + since(a.raised_at) : ""}</div>
       ${trailLine(a)}
       <div class="acts">
         ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
@@ -385,9 +482,9 @@ function toast(a) {
   t.innerHTML = `<img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="">
     <div>
       <div class="k"><span class="pulse"></span>Alarm · ${esc(a.cam_id.replace("cam", "Cam "))}${a.mode === "ir" ? " · thermal" : ""}</div>
-      <div class="h">Person detected</div>
+      <div class="h">Person in protected zone</div>
       <div class="d">${esc(a.cam_name)} — ${esc(a.zones.join(", "))}</div>
-      <div class="m">${fmtTime(a.raised_at)} · ${people(a.people)}</div>
+      <div class="m">Raised ${fmtTime(a.raised_at)}</div>
       <div class="acts">
         <button class="btn" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>
         <button class="btn ghost" data-open="${a.alarm_id}">View camera</button>
@@ -424,27 +521,31 @@ function renderModal() {
   const a = S.alarms.find((x) => x.alarm_id === modalAlarm) || S.alarms.find((x) => x.cam_id === modalCam && x.state !== "CLEARED");
   const side = $("#modal-side");
   const rows = (pairs) => pairs.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
-  // engineering numbers stay one click away, folded; the re-render every push keeps the fold as it was
-  const tech = (pairs) => `<details class="tech"${side.querySelector(".tech")?.open ? " open" : ""}><summary>Technical</summary>${rows(pairs)}</details>`;
+  // engineering numbers stay one click away, folded; the re-render every push keeps each fold as it was
+  const folds = new Set([...side.querySelectorAll("details[data-fold][open]")].map((d) => d.dataset.fold));
+  const reopen = () => folds.forEach((f) => { const d = side.querySelector(`details[data-fold="${f}"]`); if (d) d.open = true; });
+  const tech = (pairs) => `<details class="tech" data-fold="tech"><summary>Technical</summary>${rows(pairs)}</details>`;
   if (!a) {
     side.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam.replace("cam", "Cam ")], ["Picture", c.mode === "ir" ? "Thermal" : "Day"],
       ["People in view", c.tracks], ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ") || "none"]])}
       <p class="hedge">No open alarm on this camera.</p>
       ${tech([["Frame rate", `${c.fps} fps`], ["Person detector", `${c.det_ms} ms per frame`]])}`;
+    reopen();
     return;
   }
-  side.innerHTML = `<h3>Person detected <span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></h3>
+  side.innerHTML = `<h3>Zone alarm <span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></h3>
     <div class="acts">
       ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
       ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
     </div>
     ${rows([["Camera", `${a.cam_id.replace("cam", "Cam ")} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
-      ["Raised", fmtTime(a.raised_at)], ["People", a.people], ["In zone now", a.inside]])}
+      ["Raised", fmtTime(a.raised_at)], ["Inside the zone now", a.inside], [`<span title="${ENTRIES_TIP}">Zone entries since raised ⓘ</span>`, a.people]])}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
     ${trailFull(a)}
-    <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Appearance description is added by the description step (not yet enabled)."} The system describes; it never identifies.</p>
+    <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Clothing description: not available in this demo."} The system describes; it never identifies.</p>
     <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
-    ${tech([["Alarm", a.alarm_id], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}`;
+    ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}`;
+  reopen();
 }
 
 /* ---------- actions ---------- */

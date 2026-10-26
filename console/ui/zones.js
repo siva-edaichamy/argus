@@ -276,7 +276,7 @@ function renderAudit() {
   const a = Z.data?.audit || [];
   $("#zed-audit").innerHTML = `<h3>Recent changes</h3><div class="alog">${a.slice(0, 12).map((x) => `<div><span class="at">${fmtHM(x.at)}</span>
     <span>${esc(x.action)} ${esc(x.entity)} <b>${esc(x.after?.name || x.entity_id)}</b> · ${esc(x.actor)}</span></div>`).join("") || `<span class="note">No changes yet.</span>`}</div>
-    <p class="note">Every change is kept in Greenplum (ag_silver.zone_audit) and cannot be edited.</p>`;
+    <p class="note">Every change is kept in the audit record and cannot be edited.</p>`;
 }
 
 function renderStatus() {

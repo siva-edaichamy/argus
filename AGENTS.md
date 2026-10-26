@@ -182,13 +182,16 @@ The zone editor is the source of truth:
 
 **Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
 - **Live**, three panes:
-  - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over either pane pauses it. A camera with someone in a zone takes the centre and stays, held 8 s after they leave; several show side by side. An alarm never waits on the patrol animation;
+  - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over any pane pauses it. With someone in a zone the centre splits: a *lane* on top holds the other cameras with someone in a zone, drifting slowly left to right, and the camera that reaches the right edge drops into the large view below for 30 s, then rejoins the lane on the left. Sizes never change with how many cameras are busy (the user asked for this, 2026-10-26). A camera stays in the rotation until 8 s after its zone clears. An alarm never waits on an animation: the first busy camera goes straight to the large view;
   - left: the other cameras (*Up next*), still sliding during an alarm;
   - right: the alarm queue first, then the shift briefing;
   - an *All cameras* button swaps the patrol for a grid of every camera; the alarm queue stays.
 - **Activity**: site summary with drill-down per camera.
 - **Zones**: the editor; a *schedule & sensitivity* (stored as a policy) can be applied to many cameras.
 - **How it works** (the Stack view): box-and-arrow architecture with live numbers, the model table and Guardrails.
+
+- **Status words** (from tester feedback, 2026-10-26). Each badge says one thing: *Zone occupied* (red) means someone is inside a zone now; *Open alarm* (amber) means an alarm is not yet cleared; *No signal* is camera health; recorded counts carry their window ("recorded in the last 1 h"). The header shows occupied-now and open alarms as two separate pills. Avoid "intrusion": the system observes a person in a zone. An alarm's `people` is zone entries since it was raised (a restarted track counts again), so label it that way, never as "people". Hidden badges carry no text and are `aria-hidden`.
+- **Narrow screens** (≤ 860 px): one column and one page scroll, with no pane scrolling inside a pane. The order is alarms, then the selected feed, then the other cameras folded behind a toggle. The header wraps. Optional table columns hide (`.opt`) instead of scrolling sideways.
 
 Keep engineering numbers (fps, detector ms, latency, confidence, pixel heights) off the security officer's surfaces: they live in How it works, Activity, and the folded *Technical* section of an alarm's detail view. The header has one system-status chip (details in its tooltip). Each picture keeps its camera's own shape (`size` from ag-vision), letterboxed in the tile.
 
@@ -201,6 +204,8 @@ Keep engineering numbers (fps, detector ms, latency, confidence, pixel heights) 
   - The code computes the facts: live alarms from the console, the last hour and possible handoffs from Greenplum.
   - The model only words them, with no tools. When it picked its own tools, it once named the wrong busiest camera.
   - It is written only while someone is viewing, at most every `AG_BRIEF_EVERY_S` (300), or on refresh. `/api/briefing` also returns the facts it used.
+  - The card shows the hour it covers and its age. It marks itself *out of date* when it is old, or when the open-alarm count it quotes no longer matches the console, and then asks for a rewrite (at most once a minute).
+- **Ask answers** show when they were answered, the sources in plain words (tool ids only in the tooltip), and links to check them: the alarm queue, or Activity at the window the tool read.
 
 **Wall video.** The browser never talks to ag-vision; the console relays frames at `/api/cams/{cam}/snapshot.jpg`. Viewers share a frame fetched in the last 50 ms.
 - Each tile pulls frames in a loop, one request at a time, because browsers allow about 6 connections per host.

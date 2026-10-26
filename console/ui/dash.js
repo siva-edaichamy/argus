@@ -7,6 +7,9 @@ const fmtDayHM = (iso) => new Date(iso).toLocaleString([], { weekday: "short", h
 const secs = (v) => v == null ? "—" : v < 60 ? `${v.toFixed(v < 10 ? 1 : 0)} s` : `${Math.floor(v / 60)} m ${Math.round(v % 60)} s`;
 const num = (v) => v == null ? "—" : Number(v).toLocaleString();
 const camName = (id) => (S.cameras.find((c) => c.cam === id) || {}).name || id;
+const WINDOWS = [60, 360, 1440, 10080];  // the Activity view's window buttons
+const snapWindow = (m) => WINDOWS.find((w) => w >= (m || 60)) || WINDOWS.at(-1);
+const windowLabel = (m) => (m >= 1440 ? `${m / 1440} d` : `${m / 60} h`).replace(/^1 d$/, "24 h").replace(/^7 d$/, "7 days");
 
 /* ---------- navigation ---------- */
 for (const b of $("#dash-window").children) {
@@ -14,8 +17,9 @@ for (const b of $("#dash-window").children) {
 }
 $("#crumb-site").onclick = (e) => { e.preventDefault(); openCam(null); };
 
-function openCam(cam) {
+function openCam(cam, minutes) {
   D.cam = cam;
+  if (minutes) { D.minutes = snapWindow(minutes); store.set("ag-dash-min", D.minutes); }
   if (currentView !== "dash") setView("dash"); else loadDash();
 }
 
@@ -33,7 +37,7 @@ async function loadDash(quiet) {
   $("#crumb-cam").textContent = D.cam ? `${D.cam.replace("cam", "Cam ")} · ${camName(D.cam)}` : "";
   $("#dash-title").textContent = D.cam ? camName(D.cam) : "Detection summary";
   const body = $("#dash-body");
-  if (!quiet) body.innerHTML = `<div class="loading"><span class="thinking"><i></i><i></i><i></i></span> Querying Greenplum…</div>`;
+  if (!quiet) body.innerHTML = `<div class="loading"><span class="thinking"><i></i><i></i><i></i></span> Loading the record…</div>`;
   D.busy = true;
   try {
     const r = await fetch(D.cam ? `/api/dash/camera/${D.cam}?minutes=${D.minutes}` : `/api/dash/summary?minutes=${D.minutes}`);
@@ -124,12 +128,13 @@ function renderSite(d) {
     </div>
     <div class="camcards">
       ${cams.map((c) => { const x = per[c.cam] || {}; return `<div class="camcard" data-cam="${c.cam}">
-        <div class="thumb"><img data-snap="${c.cam}" alt="">${zonesSvg(c)}<span class="state" data-state="${c.cam}">live</span></div>
+        <div class="thumb"><img data-snap="${c.cam}" alt="">${zonesSvg(c)}<span class="state" data-state="${c.cam}">Live</span></div>
         <div class="body">
           <div class="nm"><span class="cam-id">${c.cam.replace("cam", "CAM ")}</span>${esc(c.name)}<span class="mode ${c.mode === "ir" ? "ir" : ""}" style="margin-left:auto">${(c.mode || "").toUpperCase()}</span></div>
           <div class="nums"><div><b>${num(x.people_seen || 0)}</b><span>people seen</span></div>
             <div><b>${num(x.zone_entries || 0)}</b><span>zone entries</span></div>
             <div><b>${num(x.alarms || 0)}</b><span>alarms</span></div></div>
+          <div class="nums-k">recorded in the last ${windowLabel(D.minutes)}</div>
           ${sparkline(d.sparklines[c.cam], D.minutes)}
         </div></div>`; }).join("")}
     </div>`;
@@ -148,8 +153,9 @@ window.dashLive = () => {
   for (const el of document.querySelectorAll("[data-state]")) {
     const c = S.cameras.find((x) => x.cam === el.dataset.state); if (!c) continue;
     const lit = !!S.occupied[c.cam], seen = c.tracks > 0;
-    el.className = "state" + (lit ? " alarm" : seen ? " seen" : "");
-    el.textContent = c.state !== "live" ? c.state : lit ? "person in zone" : seen ? `${c.tracks} in view` : "live";
+    // the badge is the camera's state right now; the numbers below it are the recorded window
+    el.className = "state" + (c.state !== "live" ? " down" : lit ? " alarm" : seen ? " seen" : "");
+    el.textContent = c.state !== "live" ? "No signal" : lit ? "Now: zone occupied" : seen ? `Now: ${c.tracks} in view` : "Live";
   }
   const t = $("#drill-tile"), c = t && S.cameras.find((x) => x.cam === D.cam);
   if (t && c) tileState(t, c);
@@ -174,9 +180,9 @@ function renderCam(d) {
           ${kpi("Last zone entry", x.last_entry ? fmtHM(x.last_entry) : "—")}
         </div>
         <div class="panel"><h3>Protected zones</h3>
-          <table class="tbl"><tr><th>Zone</th><th>Entries</th><th>People</th><th>Last</th><th>Median size</th></tr>
+          <table class="tbl"><tr><th>Zone</th><th>Entries</th><th>People</th><th class="opt">Last</th><th class="opt">Median size</th></tr>
           ${d.zones.map((z) => `<tr><td>${esc(z.zone_name)}</td><td class="m">${num(z.entries)}</td><td class="m">${num(z.people)}</td>
-            <td class="m">${fmtHM(z.last_entry)}</td><td class="m">${z.median_height_px} px</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}
+            <td class="m opt">${fmtHM(z.last_entry)}</td><td class="m opt">${z.median_height_px} px</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}
           </table></div>
         <div class="panel"><h3>How big people appear <span class="legend">a proxy for distance</span></h3>
           <div class="rank">${d.sizes.map((b) => `<div class="r" style="grid-template-columns:110px 1fr 40px;cursor:default"><span style="font-size:12.5px">${esc(b.band)}</span>
@@ -192,9 +198,9 @@ function renderCam(d) {
         ${d.alarms.map((a) => `<tr><td class="m">${fmtHM(a.raised_at)}</td><td><span class="pill ${a.state}">${STATE_LABEL[a.state] || a.state}</span></td>
           <td>${esc((a.zones || []).join(", "))}</td><td class="m">${a.people ?? "—"}</td><td class="m">${secs(a.time_to_ack_s)}</td></tr>`).join("")
           || `<tr><td colspan="5" class="muted">No alarms in this window.</td></tr>`}</table></div>
-      <div class="panel"><h3>Recent zone entries</h3><table class="tbl"><tr><th>Time</th><th>Zone</th><th>Track</th><th>Size</th><th>Conf.</th></tr>
+      <div class="panel"><h3>Recent zone entries</h3><table class="tbl"><tr><th>Time</th><th>Zone</th><th class="opt">Track</th><th class="opt">Size</th><th class="opt">Conf.</th></tr>
         ${d.entries.map((e) => `<tr><td class="m">${new Date(e.observed_at).toLocaleTimeString([], { hour12: false })}</td><td>${esc(e.zone_name)}</td>
-          <td class="m">${esc(e.track_id.split("-").pop())}</td><td class="m">${e.box_h_px} px</td><td class="m">${e.score.toFixed(2)}</td></tr>`).join("")
+          <td class="m opt">${esc(e.track_id.split("-").pop())}</td><td class="m opt">${e.box_h_px} px</td><td class="m opt">${e.score.toFixed(2)}</td></tr>`).join("")
           || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}</table>
         <p class="note">Track numbers are anonymous and only meaningful within this camera.</p></div>
     </div>`;
@@ -229,10 +235,9 @@ for (const b of $("#ask-sugg").children) b.onclick = () => sendAsk(b.textContent
 $("#ask-form").onsubmit = (e) => { e.preventDefault(); const q = $("#ask-input").value.trim(); if (q) sendAsk(q); };
 fetch("/api/ask/config").then((r) => r.json()).then((c) => {
   if (!c.enabled) {
-    $("#ask-open").disabled = true; $("#ask-open").title = "Ask needs Greenplum and a language model";
-    $("#askbar-input").disabled = true; $("#askbar-input").placeholder = "Ask needs Greenplum and a language model";
+    $("#ask-open").disabled = true; $("#ask-open").title = "Ask is unavailable right now";
+    $("#askbar-input").disabled = true; $("#askbar-input").placeholder = "Ask is unavailable right now";
   }
-  $("#ask-model").textContent = `Read-only · ${c.model} on-prem · answers from recorded detections`;
 }).catch(() => {});
 
 function md(text) {
@@ -248,9 +253,28 @@ function md(text) {
   return out + (list ? "</ul>" : "");
 }
 
+// What each read-only tool looked at, in the officer's words (the tool ids stay in the tooltip).
+const SOURCE = { live_status: "Live camera status", detection_summary: "Detection totals", activity_timeline: "Activity over time",
+  zone_activity: "Zone activity", list_alarms: "Alarm record", list_handoffs: "Possible handoffs" };
+const STATE_WORD = { NEW: "new", ACKNOWLEDGED: "acknowledged", CLEARED: "cleared" };
 function stepLabel(s) {
-  const a = s.args || {}, bits = [a.cam_id, a.window_minutes && (a.window_minutes >= 60 ? `${a.window_minutes / 60} h` : `${a.window_minutes} min`), a.state].filter(Boolean);
-  return `${s.tool}${bits.length ? " · " + bits.join(" · ") : ""}`;
+  const a = s.args || {}, w = a.window_minutes;
+  const bits = [a.cam_id, w && (w >= 60 ? `last ${+(w / 60).toFixed(1)} h` : `last ${w} min`), STATE_WORD[a.state]].filter(Boolean);
+  return `${SOURCE[s.tool] || s.tool}${bits.length ? " · " + bits.join(" · ") : ""}`;
+}
+// Ways to check an answer against the console: the alarm queue, or the Activity view at the window it read.
+function verifyLinks(steps) {
+  const out = new Map();
+  for (const s of steps) {
+    const a = s.args || {}, cam = a.cam_id || "", w = snapWindow(a.window_minutes);
+    if (s.tool === "live_status") out.set("live", `<a data-go="live">View open alarms</a>`);
+    else if (s.tool === "list_alarms") out.set(`al:${cam}:${w}`, cam
+      ? `<a data-go="dash" data-cam="${esc(cam)}" data-min="${w}">View these alarms · ${esc(cam)}, last ${windowLabel(w)}</a>`
+      : `<a data-go="alarms">View these alarms</a>`);
+    else if (a.window_minutes) out.set(`win:${cam}:${w}`,
+      `<a data-go="dash" data-cam="${esc(cam)}" data-min="${w}">Open ${cam ? esc(cam) : "all cameras"} · last ${windowLabel(w)}</a>`);
+  }
+  return [...out.values()].slice(0, 3).join("");
 }
 
 async function sendAsk(q) {
@@ -265,8 +289,10 @@ async function sendAsk(q) {
       body: JSON.stringify({ question: q, history: askHist, tz_offset_min: new Date().getTimezoneOffset() }) });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     const d = await r.json();
-    bot.innerHTML = md(d.answer) + `<div class="steps">${d.steps.map((s) => `<span title="${s.ms} ms">${esc(stepLabel(s))}</span>`).join("")}
-      <em>${(d.ms / 1000).toFixed(1)} s</em></div>`;
+    const links = verifyLinks(d.steps);
+    bot.innerHTML = md(d.answer) + `<div class="ask-verify"><span class="when">Answered ${fmtTime(d.at || new Date().toISOString())}</span>${links}</div>
+      ${d.steps.length ? `<div class="steps"><span class="k">Checked</span>${d.steps.map((s) => `<span title="${esc(s.tool)} · ${s.ms} ms">${esc(stepLabel(s))}</span>`).join("")}
+        <em title="time to answer">${(d.ms / 1000).toFixed(1)} s</em></div>` : ""}`;
     askHist.push({ role: "user", content: q }, { role: "assistant", content: d.answer });
   } catch (e) {
     bot.classList.add("err");
@@ -280,11 +306,40 @@ async function sendAsk(q) {
 askLog.addEventListener("click", (e) => {
   const c = e.target.closest("[data-camref]");
   if (c) openCam(c.dataset.camref);
+  const g = e.target.closest("[data-go]");
+  if (!g) return;
+  if (g.dataset.go === "dash") openCam(g.dataset.cam || null, +g.dataset.min);
+  else {  // the alarm queue on Live; the cleared list too when the answer was about past alarms
+    setView("console");
+    if (g.dataset.go === "alarms") $(".history").open = true;
+    $(".queue").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  if (matchMedia("(max-width: 860px)").matches) $("#ask").hidden = true;  // the drawer covers the page there
 });
 
 /* ---------- shift briefing (right pane) ---------- */
 // Ask writes it on the server, only while someone is looking; this card just shows the latest one.
-let briefTimer = null;
+let briefTimer = null, briefLast = null, briefAsked = 0;
+const ago = (iso) => { const m = Math.floor((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`; };
+function briefAge() {  // ticks between polls so the age never freezes
+  const d = briefLast, el = $("#brief-at");
+  if (!d || d.busy) return;
+  const at = d.facts_at || d.at;
+  if (!at) { el.textContent = ""; return; }
+  const until = new Date(at), from = new Date(until - (d.window_min || 60) * 60000);
+  // Out of date when it is old, or when the live alarms it quotes have changed since it was written.
+  const openNow = S.alarms.filter((a) => a.state !== "CLEARED").length;
+  const moved = d.facts && d.facts.alarms_open_now !== openNow;
+  const stale = moved || (Date.now() - until) / 1000 > (d.every_s || 300) + 60;
+  if (moved && Date.now() - briefAsked > 60000) {  // ask for a new one, at most once a minute
+    briefAsked = Date.now();
+    fetch("/api/briefing/refresh", { method: "POST" }).then(() => setTimeout(loadBrief, 1500)).catch(() => {});
+  }
+  $("#brief").classList.toggle("stale", stale);
+  el.textContent = `${fmtTime(from.toISOString()).slice(0, 5)}–${fmtTime(at).slice(0, 5)} · ${ago(at)}${stale ? " · out of date" : ""}`;
+  el.title = "The hour this briefing covers, and how long ago it was written. Live alarms are in the list above.";
+}
+setInterval(briefAge, 15000);
 async function loadBrief() {
   clearTimeout(briefTimer);
   let d = null;
@@ -293,8 +348,8 @@ async function loadBrief() {
   if (d && d.enabled) {
     card.hidden = false;
     card.classList.toggle("busy", !!d.busy);
-    const at = d.at ? fmtTime(d.at).slice(0, 5) : "";
-    $("#brief-at").textContent = d.busy ? "writing…" : at ? `as of ${at}` : "";
+    briefLast = d;
+    if (d.busy) $("#brief-at").textContent = "updating…"; else briefAge();
     $("#brief-body").innerHTML = d.text ? md(d.text) + (d.error ? `<p class="hedge">${esc(d.error)} Showing the last briefing.</p>` : "")
       : d.error ? `<p class="hedge">${esc(d.error)}</p>`
       : `<p class="muted"><span class="thinking"><i></i><i></i><i></i></span> Reading the last hour…</p>`;

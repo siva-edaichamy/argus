@@ -174,7 +174,8 @@ Rules:
             if not calls:
                 self.asked += count
                 return {"answer": (msg.get("content") or "").strip() or "I couldn't produce an answer.",
-                        "steps": steps, "model": self.cfg["model"], "ms": round((time.perf_counter() - t0) * 1000)}
+                        "steps": steps, "model": self.cfg["model"], "ms": round((time.perf_counter() - t0) * 1000),
+                        "at": datetime.now(UTC).isoformat()}
             msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
             for call in calls:
                 name = call["function"]["name"]
@@ -193,7 +194,8 @@ Rules:
                 msgs.append({"role": "tool", "tool_call_id": call.get("id", name), "name": name,
                              "content": json.dumps(out, default=str)[:12000]})
         return {"answer": "That needed more steps than I allow; try a narrower question.", "steps": steps,
-                "model": self.cfg["model"], "ms": round((time.perf_counter() - t0) * 1000)}
+                "model": self.cfg["model"], "ms": round((time.perf_counter() - t0) * 1000),
+                "at": datetime.now(UTC).isoformat()}
 
 
 BRIEF_PROMPT = """Write the security officer's shift briefing from the facts below (JSON). Use only these
@@ -223,6 +225,7 @@ class Briefing(threading.Thread):
         self._want = threading.Event()
         self.text: str | None = None
         self.at: datetime | None = None
+        self.facts_at: datetime | None = None
         self.ms = 0
         self.facts_used: dict | None = None
         self.busy = False
@@ -232,7 +235,9 @@ class Briefing(threading.Thread):
         stale = self.at is None or (datetime.now(UTC) - self.at).total_seconds() > self.every_s
         if enabled and stale and not self.busy:
             self._want.set()
+        # facts_at is when the facts were gathered: the card shows that hour and its age, not the write time
         return {"enabled": enabled, "text": self.text, "at": self.at.isoformat() if self.at else None,
+                "facts_at": self.facts_at.isoformat() if self.facts_at else None, "window_min": 60,
                 "ms": self.ms, "busy": self.busy or (enabled and stale), "error": self.error, "facts": self.facts_used,
                 "every_s": self.every_s}
 
@@ -268,11 +273,13 @@ class Briefing(threading.Thread):
             self._want.clear()
             self.busy = True
             try:
-                t0 = time.perf_counter()
+                t0, facts_at = time.perf_counter(), datetime.now(UTC)
                 facts = self.facts()
                 msg = _chat(self.agent.cfg, [{"role": "user", "content": BRIEF_PROMPT + json.dumps(facts)}], [])
                 text = (msg["choices"][0]["message"].get("content") or "").strip()
                 self.text, self.facts_used, self.error = text or None, facts, None if text else "No briefing came back."
+                if text:
+                    self.facts_at = facts_at
                 self.ms = round((time.perf_counter() - t0) * 1000)
             except Exception as e:  # model host down: keep the last briefing, say why there is no new one
                 log.warning("briefing failed: %s", e)

@@ -28,14 +28,18 @@
       <circle class="pupil" cx="16" cy="15.5" r="2.9" />
     </svg>
     <div>
-      <div class="name">Argus</div>
-      <div class="sub">Perimeter person detection · MEVA test range</div>
+      <div class="name">Argus <span class="demo-tag" title="Recorded MEVA test footage, looped. Not a live site.">Demo</span></div>
+      <div class="sub">Perimeter person detection · recorded test footage</div>
     </div>
   </div>
 
-  <div class="posture" id="posture">
-    <span class="posture-dot"></span>
-    <span class="posture-text">Perimeter secure</span>
+  <div class="status">
+    <!-- occupied now (live) and open alarms (work to do) are different facts, shown apart -->
+    <div class="posture" id="posture" title="Whether anyone is inside a protected zone right now">
+      <span class="posture-dot"></span>
+      <span class="posture-text">Zones clear</span>
+    </div>
+    <div class="openpill" id="openpill" hidden title="Alarms not yet cleared by a security officer"></div>
   </div>
 
   <form class="askbar" id="askbar" role="search" autocomplete="off">
@@ -65,7 +69,8 @@
 
 <main class="layout">
   <aside class="strip" aria-label="Other cameras">
-    <div class="pane-head"><h2 id="strip-title">Up next</h2></div>
+    <div class="pane-head"><h2 id="strip-title">Up next</h2>
+      <button class="strip-toggle" id="strip-toggle" aria-expanded="false" aria-controls="strip-view">Show</button></div>
     <div class="strip-view" id="strip-view"><div class="reel" id="reel"></div></div>
   </aside>
 
@@ -74,6 +79,10 @@
       <button class="layout-btn" id="btn-grid" title="Show every camera at once">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="8" height="7" rx="1"/><rect x="13" y="13" width="8" height="7" rx="1"/></svg>
         <span>All cameras</span></button>
+    </div>
+    <div class="lane" id="lane" aria-label="Other cameras with someone in a zone, waiting for the large view">
+      <div class="lane-row" id="lane-row"></div>
+      <div class="lane-empty">Other cameras with someone in a zone wait here for the large view.</div>
     </div>
     <div class="wall" id="wall"></div>
   </section>
@@ -156,7 +165,7 @@
 </button>
 <aside class="ask" id="ask" hidden aria-label="Ask Argus">
   <header>
-    <div><div class="ask-title">Ask Argus</div><div class="ask-sub" id="ask-model">Read-only · answers from recorded detections</div></div>
+    <div><div class="ask-title">Ask Argus</div><div class="ask-sub" id="ask-model">Read-only · on-site language model · answers from recorded detections</div></div>
     <button class="close" id="ask-close" aria-label="Close">×</button>
   </header>
   <div class="ask-log" id="ask-log">
@@ -188,7 +197,8 @@
   <article class="tile">
     <div class="frame">
       <div class="pic"><img alt=""><svg class="zones" viewBox="0 0 1 1" preserveAspectRatio="none"></svg></div>
-      <div class="banner"><span class="pulse"></span><span class="banner-text">Person in zone</span></div>
+      <div class="banner" aria-hidden="true"><span class="pulse"></span><span class="banner-text">Zone occupied</span></div>
+      <div class="badge-open" aria-hidden="true">Open alarm</div>
       <div class="people"><svg viewBox="0 0 24 24"><circle cx="12" cy="7" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg><span></span></div>
       <div class="offline">No signal</div>
     </div>
