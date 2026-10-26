@@ -321,8 +321,10 @@ function renderSystem() {
     !S.system.bus ? "Event bus offline" : "",
   ].filter(Boolean);
   const chip = $("#chip-sys");
-  chip.classList.toggle("ok", !problems.length); chip.classList.toggle("bad", problems.length > 0);
-  $("span", chip).textContent = problems[0] || "System OK";
+  // shown only when something is wrong: "System OK" next to the Live tab said the same thing twice (user, 2026-10-26)
+  chip.hidden = !problems.length;
+  chip.classList.toggle("bad", problems.length > 0);
+  $("span", chip).textContent = problems[0] || "";
   chip.title = `${live}/${n} cameras live · person detector ${det} per frame · event bus ${S.system.bus ? "connected" : "offline"}\nClick for how it works`;
 }
 $("#chip-sys").onclick = () => setView("stack");
