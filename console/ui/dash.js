@@ -366,8 +366,9 @@ function briefAge() {  // ticks between polls so the age never freezes
   if (!at) { el.textContent = ""; return; }
   const until = new Date(at), from = new Date(until - (d.window_min || 60) * 60000);
   // Out of date when it is old, or when the live alarms it quotes have changed since it was written.
-  const openNow = S.alarms.filter((a) => a.state !== "CLEARED").length;
-  const moved = d.facts && d.facts.alarms_open_now !== openNow;
+  const open = S.alarms.filter((a) => a.state !== "CLEARED"), needNow = open.filter((a) => !isRoutine(a)).length;
+  const moved = d.facts && (d.facts.alarms_open_now !== open.length
+    || (d.facts.alarms_needing_review_now && d.facts.alarms_needing_review_now.length !== needNow));
   const stale = moved || (Date.now() - until) / 1000 > (d.every_s || 300) + 60;
   if (moved && Date.now() - briefAsked > 60000) {  // ask for a new one, at most once a minute
     briefAsked = Date.now();

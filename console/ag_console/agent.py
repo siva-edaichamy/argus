@@ -200,8 +200,9 @@ Rules:
 
 BRIEF_PROMPT = """Write the security officer's shift briefing from the facts below (JSON). Use only these
 facts and their numbers; never add, estimate or infer anything else. Exactly 3 bullets, at most 16 words each,
-most important first: alarms that need attention; the busiest camera and how busy; anything else notable, such
-as possible handoffs between cameras (always "possible", never certain). Use digits. Refer to a camera as
+most important first: alarms that need review; the busiest camera and how busy; anything else notable, such
+as possible handoffs between cameras (always "possible", never certain). Alarms triaged Routine are open but
+do not need review: give their count in the first bullet, as routine, never as needing attention. Use digits. Refer to a camera as
 cam6 (Bus lot). No heading, no closing sentence. Never identify anyone.
 
 Facts:
@@ -253,8 +254,13 @@ class Briefing(threading.Thread):
         per_cam = sorted(s["cameras"], key=lambda c: -(c.get("zone_entries") or 0))
         busiest = per_cam[0] if per_cam and per_cam[0].get("zone_entries") else None
         hand = dash.handoffs(60)["by_route"]
+        # the same split as the Alarms pane: Routine folds away, everything else (untriaged too) needs review
+        review = [a for a in open_ if a.get("triage") != "Routine"]
         return {
             "alarms_open_now": len(open_),
+            "alarms_needing_review_now": [f"{a['cam_id']} ({a['cam_name']})" + (f", {a['triage']}" if a.get("triage") else "")
+                                          for a in review],
+            "routine_alarms_open_now": len(open_) - len(review),
             "alarms_waiting_for_acknowledgement": [f"{a['cam_id']} ({a['cam_name']})" for a in open_ if a["state"] == "NEW"],
             "people_in_a_zone_now": [f"{a['cam_id']} ({a['cam_name']})" for a in open_ if a.get("inside")],
             "last_hour": {"zone_entries": s["totals"].get("zone_entries"), "alarms_raised": s["totals"].get("alarms"),

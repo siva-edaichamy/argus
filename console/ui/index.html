@@ -95,7 +95,10 @@
         <span class="count warn" id="count-ack" title="Acknowledged">0</span>
       </div>
     </div>
-    <div class="queue-list" id="queue"></div>
+    <details class="needs" id="needs-box" open>
+      <summary>Needs review <span id="count-needs">0</span><span class="needs-new" id="needs-new"></span></summary>
+      <div class="queue-list" id="queue"></div>
+    </details>
     <details class="routine" id="routine-box" hidden>
       <summary>Routine <span id="count-routine">0</span><span class="routine-new" id="routine-new"></span></summary>
       <div id="routine"></div>

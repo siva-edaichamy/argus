@@ -227,8 +227,10 @@ def _live() -> dict:
     snap = book.snapshot()
     return {"cameras": [{"cam_id": c["cam"], "name": c["name"], "mode": c["mode"], "state": c["state"],
                          "people_in_view": c.get("tracks", 0)} for c in cams.cams],
-            "open_alarms": [{k: a[k] for k in ("alarm_id", "cam_id", "cam_name", "state", "zones", "people",
-                                               "inside", "raised_at")} for a in snap["alarms"] if a["state"] != "CLEARED"]}
+            "open_alarms": [{**{k: a[k] for k in ("alarm_id", "cam_id", "cam_name", "state", "zones", "people",
+                                                  "inside", "raised_at")},
+                             "triage": (a.get("triage") or {}).get("priority")}  # advisory; None until triaged
+                            for a in snap["alarms"] if a["state"] != "CLEARED"]}
 
 
 agent = Agent(_live)

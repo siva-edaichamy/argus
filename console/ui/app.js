@@ -510,15 +510,29 @@ const TRI_RANK = { Urgent: 0, Review: 1 };
 const triRank = (a) => TRI_RANK[a.triage?.priority] ?? 2;
 const byUrgency = (x, y) => triRank(x) - triRank(y) || (y.state === "NEW") - (x.state === "NEW")
   || y.occupied - x.occupied || new Date(y.raised_at) - new Date(x.raised_at);
-$("#routine-box").open = store.get("ag-routine", "0") === "1";  // the officer's choice to keep Routine open stays
-$("#routine-box").addEventListener("toggle", (e) => store.set("ag-routine", e.target.open ? "1" : "0"));
 const lastPrio = new Map();  // alarm_id -> priority last rendered, to notice a Routine alarm raised to Review or Urgent
+let seenUp = null;  // alarms shown under Needs review at the last render (null: not rendered yet)
+
+// Which group has the focus (user, 2026-10-26): anything in Needs review opens it and folds Routine; an empty
+// Needs review folds and Routine opens. Applied when that changes, or when a new alarm needs review, so the
+// officer can still open either group by hand in between.
+function focusGroups(up, low) {
+  const fresh = seenUp === null || up.some((a) => !seenUp.has(a.alarm_id));
+  const emptied = seenUp !== null && seenUp.size > 0 && !up.length;
+  if (up.length && fresh) { $("#needs-box").open = true; $("#routine-box").open = false; }
+  else if (!up.length && (emptied || seenUp === null || !low.length)) {  // nothing open at all: "No open alarms" shows
+    $("#needs-box").open = !low.length; $("#routine-box").open = low.length > 0;
+  }
+  seenUp = new Set(up.map((a) => a.alarm_id));
+}
 
 function renderQueue() {
   const open = S.alarms.filter((a) => a.state !== "CLEARED");
   const up = open.filter((a) => !isRoutine(a)).sort(byUrgency), low = open.filter(isRoutine).sort(byUrgency);
   const done = S.alarms.filter((a) => a.state === "CLEARED");
   syncList($("#queue"), up, low.length ? `No alarms need review.<br>${low.length} routine below.` : "No open alarms.<br>Zones are armed on all cameras.");
+  focusGroups(up, low);
+  $("#count-needs").textContent = up.length;
   syncList($("#routine"), low);
   syncList($("#history"), done);
   const lowNew = low.filter((a) => a.state === "NEW").length;
@@ -526,6 +540,7 @@ function renderQueue() {
   $("#count-routine").textContent = low.length;
   $("#routine-new").textContent = lowNew ? `· ${lowNew} new` : "";
   const n = up.filter((a) => a.state === "NEW").length;
+  $("#needs-new").textContent = n ? `· ${n} new` : "";
   $("#count-new").textContent = n; $("#count-new").classList.toggle("hot", n > 0);
   $("#count-ack").textContent = up.length - n;
   $("#count-clear").textContent = done.length;
@@ -655,4 +670,5 @@ async function start() {
   es.onmessage = (m) => apply(JSON.parse(m.data));
   es.onerror = () => { S.system.bus = false; renderSystem(); };
 }
-start();
+// after every script has run: a fast /api/config could otherwise open a stored view before its script (stack.js) loads
+document.addEventListener("DOMContentLoaded", start);
