@@ -279,7 +279,7 @@ Rejected or excluded:
 
 ## Running it (dev)
 
-**A new lab** (someone else's machine): `docs/lab-setup.md`, driven by `scripts/lab_setup.py` (stdlib only; steps `env rabbit venvs footage models triton db check start`, or `all`). Keep it in step when a service, variable or setup step changes.
+**A new lab** (someone else's machine): `docs/lab-setup.md`, driven by `scripts/lab_setup.py` (stdlib only; steps `env rabbit venvs footage db check start`, or `all`). The inference server (Triton serving `rfdetr`, optional `osnet_ain`, optional language model) is the lab's own dependency; the guide states the interface Argus expects. Keep it in step when a service, variable or setup step changes.
 
 Python venvs live **outside OneDrive** at `%LOCALAPPDATA%\argus\venvs\{vision,console,reid}`. Set `UV_PROJECT_ENVIRONMENT` before `uv sync`.
 

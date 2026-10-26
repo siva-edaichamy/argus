@@ -1,12 +1,13 @@
-"""Set up and run Argus in a lab: one GPU machine, a Greenplum 7 database, a RabbitMQ broker.
+"""Set up and run Argus in a lab, against the lab's own Greenplum 7, RabbitMQ and inference server.
 
     python scripts/lab_setup.py all       # every setup step in order; safe to re-run
     python scripts/lab_setup.py start     # run ag-vision, the devsink and ag-console; Ctrl+C stops them
     python scripts/lab_setup.py check     # what is missing or unreachable
 
-Steps, each idempotent and runnable alone: env, rabbit, venvs, footage, models, triton, db, check, start.
-The guide is docs/lab-setup.md. Standard library only, Python 3.11+, Linux or Windows (Triton then runs
-in WSL Ubuntu). Venvs, footage, weights and logs go under ARGUS_HOME, outside the repo:
+Steps, each idempotent and runnable alone: env, rabbit, venvs, footage, db, check, start.
+The inference server (Triton serving RF-DETR, and a language model) is a dependency the lab runs its own
+way; docs/lab-setup.md says what Argus expects of it. Standard library only, Python 3.11+, Linux or
+Windows. Venvs, footage and logs go under ARGUS_HOME, outside the repo:
 %LOCALAPPDATA%/argus on Windows, ~/.cache/argus elsewhere. Secrets go only into the gitignored .env.
 """
 
@@ -29,7 +30,7 @@ ENV_FILE = REPO / ".env"
 WINDOWS = os.name == "nt"
 HOME = Path(os.environ["LOCALAPPDATA"], "argus") if WINDOWS and os.environ.get("LOCALAPPDATA") \
     else Path.home() / ".cache" / "argus"
-VENVS, MODELS, LOGS = HOME / "venvs", HOME / "models", HOME / "logs"
+VENVS, LOGS = HOME / "venvs", HOME / "logs"
 WSL_DISTRO = os.environ.get("AG_WSL_DISTRO", "Ubuntu")
 RABBIT_IMAGE = "rabbitmq:4.2-management"  # MPL-2.0; lab only, a site with a broker uses its own
 
@@ -83,7 +84,7 @@ def triton_host_port(env: dict) -> tuple[str, int]:
 
 
 def docker() -> list[str] | None:
-    """How to call Docker here: on PATH, or (Windows) inside WSL, where run_triton.sh puts Triton."""
+    """How to call Docker here: on PATH, or (Windows) inside WSL."""
     if shutil.which("docker"):
         return ["docker"]
     if WINDOWS and shutil.which("wsl"):
@@ -121,14 +122,14 @@ def step_env(_: argparse.Namespace) -> None:
         pw = _ask("Password for the local broker's user 'argus'", secret=True) or "argus"
         uri = f"amqp://argus:{urllib.parse.quote(pw, safe='')}@127.0.0.1:5672/%2F"
     vals["AG_RABBIT_URI"] = uri
-    vals["TRITON_URL"] = _ask("Triton gRPC address (host:port)", "127.0.0.1:8001")
+    vals["TRITON_URL"] = _ask("Triton gRPC address, host:port (your inference server, serving rfdetr)")
     llm = _ask("Language model, OpenAI-compatible base URL (Enter = none: Ask, briefing and triage off)")
     vals["AG_LLM_BASE_URL"] = llm
     if llm:
         vals["AG_LLM_MODEL"] = _ask("Model name", "gemma4:26b")
     vals["AG_SITE_TZ"] = _ask("Site time zone (IANA)", "America/New_York")
-    has_reid = (MODELS / "osnet_ain" / "model.onnx").exists()
-    vals["AG_REID"] = "on" if has_reid else "off"  # following across cameras needs the OSNet-AIN model
+    reid = _ask("Does that Triton also serve osnet_ain, for following people across cameras? (y/N)", "n")
+    vals["AG_REID"] = "on" if reid.lower().startswith("y") else "off"
 
     lines, done = [], set()
     for line in (REPO / ".env.example").read_text(encoding="utf-8").splitlines():
@@ -169,7 +170,7 @@ def step_rabbit(_: argparse.Namespace) -> None:
     sys.exit("  broker did not come up; see: docker logs ag-rabbit")
 
 
-# ---------------------------------------------------------------- venvs, footage, models
+# ---------------------------------------------------------------- venvs, footage
 
 def step_venvs(_: argparse.Namespace) -> None:
     say(f"venvs: Python environments for ag-vision and ag-console in {VENVS}")
@@ -185,66 +186,6 @@ def step_footage(_: argparse.Namespace) -> None:
         print(f"  have {loops}")
         return
     run(["uv", "run", "--no-project", "--with", "av", "--with", "pyyaml", "python", "eval/fetch_meva.py"])
-
-
-def step_models(_: argparse.Namespace) -> None:
-    say(f"models: RF-DETR Medium (Apache-2.0) for Triton, in {MODELS}")
-    dest = MODELS / "rfdetr" / "model.onnx"
-    if dest.exists():
-        print(f"  have {dest}")
-    else:
-        work = MODELS / "_export"
-        run(["uv", "run", "--no-project", "--with", "rfdetr[onnx]", "python", "inference/tools/export_rfdetr.py",
-             "--size", "medium", "--out", str(work)])
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        run(["uv", "run", "--no-project", "--with", "onnx", "python", "inference/tools/add_preprocess.py",
-             str(work / "model.onnx"), str(dest)])
-        shutil.rmtree(work, ignore_errors=True)
-    if not (MODELS / "osnet_ain" / "model.onnx").exists():
-        print("  no OSNet-AIN model: following across cameras stays off (AG_REID=off). See docs/lab-setup.md.")
-
-
-# ---------------------------------------------------------------- triton
-
-def _wsl_path(p: Path) -> str:
-    drive, rest = p.drive.rstrip(":").lower(), p.as_posix()[len(p.drive):]
-    return f"/mnt/{drive}{rest}"
-
-
-def step_triton(_: argparse.Namespace) -> None:
-    say("triton: NVIDIA Triton with the models, on this machine's GPU")
-    host, port = triton_host_port(read_env())
-    if not is_local(host):
-        print(f"  Triton is {host}:{port}: copy {MODELS} there and run deploy/local/run_triton.sh on it")
-        return
-    script = REPO / "deploy" / "local" / "run_triton.sh"
-    if WINDOWS:
-        run(["wsl", "-d", WSL_DISTRO, "--", "env", f"AG_MODELS_DIR={_wsl_path(MODELS)}", "bash", _wsl_path(script)])
-    else:
-        run(["bash", str(script)], env={"AG_MODELS_DIR": str(MODELS)})
-    print("  waiting for Triton; the first start builds TensorRT engines and can take several minutes")
-    keep = _wsl_keepalive()
-    try:
-        for _ in range(180):
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:8000/v2/models/rfdetr/ready", timeout=3) as r:
-                    if r.status == 200:
-                        print("  rfdetr ready")
-                        return
-            except OSError:
-                pass
-            time.sleep(5)
-        sys.exit("  rfdetr not ready after 15 minutes; see: docker logs ag-triton")
-    finally:
-        if keep:
-            keep.terminate()
-
-
-def _wsl_keepalive() -> subprocess.Popen | None:
-    """WSL stops its VM, and Triton with it, when no session is open (Windows only)."""
-    if WINDOWS and is_local(triton_host_port(read_env())[0]):
-        return subprocess.Popen(["wsl", "-d", WSL_DISTRO, "--", "sleep", "infinity"])
-    return None
 
 
 # ---------------------------------------------------------------- db
@@ -275,10 +216,6 @@ def step_check(_: argparse.Namespace) -> bool:
         line("ok" if venv_python(app).exists() else "MISSING", f"venv {app}", "step: venvs")
     loops = Path(env.get("AG_FOOTAGE_DIR") or HOME / "footage") / "loops"
     line("ok" if len(list(loops.glob("cam*.mp4"))) >= 7 else "MISSING", f"footage {loops}", "step: footage")
-    line("ok" if (MODELS / "rfdetr" / "model.onnx").exists() else "MISSING", "RF-DETR model", "step: models")
-    reid = (MODELS / "osnet_ain" / "model.onnx").exists()
-    line("ok" if reid else "optional", "OSNet-AIN model (following across cameras)",
-         "" if reid else "AG_REID=off without it")
     if env.get("GP_HOST"):
         line("ok" if reachable(env["GP_HOST"], int(env.get("GP_PORT", 5432))) else "MISSING",
              f"Greenplum {env['GP_HOST']}:{env.get('GP_PORT', 5432)}")
@@ -288,7 +225,10 @@ def step_check(_: argparse.Namespace) -> bool:
     line("ok" if u.hostname and reachable(u.hostname, u.port or 5672) else "MISSING",
          f"RabbitMQ {u.hostname}:{u.port or 5672}", "step: rabbit")
     host, port = triton_host_port(env)
-    line("ok" if reachable(host, port) else "MISSING", f"Triton gRPC {host}:{port}", "step: triton")
+    line("ok" if reachable(host, port) else "MISSING", f"Triton gRPC {host}:{port}",
+         "the lab's inference server, serving rfdetr; see docs/lab-setup.md")
+    line("ok" if env.get("AG_REID", "on") == "on" else "optional", "following across cameras",
+         "AG_REID=off; needs osnet_ain on Triton")
     llm = env.get("AG_LLM_BASE_URL", "")
     if llm and "your-" not in llm:
         lu = urllib.parse.urlparse(llm)
@@ -318,8 +258,6 @@ def step_start(args: argparse.Namespace) -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
     bind = args.host
     procs: list[subprocess.Popen] = []
-    if keep := _wsl_keepalive():
-        procs.append(keep)
 
     def spawn(name: str, app: str, cmd: list[str]) -> None:
         log = open(LOGS / f"{name}.log", "ab")  # noqa: SIM115 (kept open for the child's lifetime)
@@ -355,7 +293,7 @@ def step_start(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------- main
 
 STEPS = {"env": step_env, "rabbit": step_rabbit, "venvs": step_venvs, "footage": step_footage,
-         "models": step_models, "triton": step_triton, "db": step_db, "check": step_check, "start": step_start}
+         "db": step_db, "check": step_check, "start": step_start}
 
 
 def main() -> None:
@@ -366,7 +304,7 @@ def main() -> None:
     args = ap.parse_args()
     os.chdir(REPO)
     if args.step == "all":
-        for name in ("env", "rabbit", "venvs", "footage", "models", "triton", "db", "check"):
+        for name in ("env", "rabbit", "venvs", "footage", "db", "check"):
             STEPS[name](args)
     else:
         STEPS[args.step](args)

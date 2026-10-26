@@ -2,7 +2,7 @@
 
 This guide gets the full demo running in a lab. You get seven looped cameras, zones, alarms with triage, the Activity view, Ask and How it works. Everything runs on your own machines. Once the one-time downloads are done, nothing at runtime reaches the internet.
 
-The script `scripts/lab_setup.py` does the work. Each step can be re-run safely and skips what is already in place.
+The script `scripts/lab_setup.py` sets up and runs Argus itself. Each step can be re-run safely and skips what is already in place. The inference server (Triton for detection, plus an optional language model) is a dependency that you run your own way. [Inference server](#inference-server) says exactly what Argus expects of it.
 
 ```bash
 python scripts/lab_setup.py all     # one-time setup: asks a few questions, then builds everything
@@ -13,12 +13,12 @@ python scripts/lab_setup.py start   # runs Argus; open http://127.0.0.1:8095
 
 | Piece | Needed for | Notes |
 |---|---|---|
-| **A machine with an NVIDIA GPU** | person detection (Triton) | Linux with Docker, or Windows 11 with WSL Ubuntu. Our dev machine runs all seven cameras on one RTX 5070 Ti; `eval/load/RESULTS.md` has the sizing. Detection on CPU is too slow (about 1.6 cameras). |
+| **An inference server: NVIDIA Triton serving RF-DETR** | person detection | Yours to run; see [Inference server](#inference-server). Our dev machine runs all seven cameras on one RTX 5070 Ti; `eval/load/RESULTS.md` has the sizing. Detection on CPU is too slow (about 1.6 cameras). |
 | **Greenplum 7** | the record, Activity, Ask | Your own cluster. You need a superuser login once, to create the database and roles. |
 | **RabbitMQ 3.13 or later** | events between the apps | Use your own broker, or let the script run one in Docker. Stream queues are built in, so no plugin is needed. |
 | **An OpenAI-compatible language model** (optional) | Ask, the shift briefing, alarm triage | For example, Ollama serving `gemma4:26b`. Without one, alarms still work, but those three features are off. |
 | Python 3.11+ and [uv](https://docs.astral.sh/uv/) | the apps | `pip install uv` works. |
-| Internet, during setup only | MEVA footage, the RF-DETR weights, Python packages, container images | Nothing is fetched once Argus runs. |
+| Internet, during setup only | MEVA footage, Python packages, the RabbitMQ image if used | Nothing is fetched once Argus runs. |
 
 **Licences you are accepting by setting this up.** These are all listed in `docs/provenance.md`:
 
@@ -36,7 +36,7 @@ python scripts/lab_setup.py start   # runs Argus; open http://127.0.0.1:8095
      - the Greenplum host;
      - passwords for the two roles it will create (`tw_owner` owns the tables, and `tw_app` is the apps' login);
      - a RabbitMQ URI, or Enter for a local broker;
-     - the Triton address (Enter for this machine);
+     - your Triton's gRPC address, and whether it also serves the optional following model;
      - an optional language-model URL;
      - the site time zone.
    - It writes `.env`, which git ignores. Passwords are not echoed, and they never go anywhere else.
@@ -50,21 +50,13 @@ python scripts/lab_setup.py start   # runs Argus; open http://127.0.0.1:8095
 4. **`footage`: the camera loops.**
    - It downloads 10 minutes of seven MEVA cameras from MEVA's public bucket.
    - It turns them into looping MP4s under `ARGUS_HOME/footage/loops`.
-5. **`models`: RF-DETR Medium for Triton.**
-   - It exports the model to ONNX and folds the image preprocessing into it, with a SHA-256 checksum.
-   - The result is `ARGUS_HOME/models/rfdetr/model.onnx`.
-6. **`triton`: NVIDIA Triton on the GPU.**
-   - It runs `deploy/local/run_triton.sh`, which starts the `ag-triton` container (WSL Ubuntu on Windows).
-   - It waits until the detector is ready. **The first start builds TensorRT engines and takes several minutes.** Later starts are quick.
-   - If Triton runs on another host, copy `ARGUS_HOME/models` there and run `run_triton.sh` on it.
-   - The script assumes Docker and the NVIDIA Container Toolkit are already installed. On Ubuntu or WSL, `deploy/local/setup_wsl_gpu_docker.sh` installs both (it uses sudo).
-7. **`db`: the database.**
+5. **`db`: the database.**
    - `db/bootstrap.py` connects once as a Greenplum superuser:
      - set `GP_ADMIN_USER` if the superuser is not `gpadmin`;
      - you are prompted for its password, which is not stored.
    - It creates the `terriwatch` database, the two roles and the three schemas. It never drops anything, and it leaves an existing role or database as it is.
    - `db/apply.py` then creates the Argus tables and views as `tw_owner`.
-8. **`check`: what is still missing.**
+6. **`check`: what is still missing.**
    - It lists every piece as `ok`, `optional` or `MISSING`, and checks that Greenplum, RabbitMQ, Triton and the language model answer.
    - Run it any time.
 
@@ -81,7 +73,7 @@ This starts three processes and stops them all on Ctrl+C:
 - the **devsink** writes events into Greenplum.
 - **ag-console** (port 8095) is the console.
 
-Logs go to `ARGUS_HOME/logs`. On Windows, `start` also keeps the WSL VM awake, because Triton stops when it sleeps.
+Logs go to `ARGUS_HOME/logs`. Start your inference server first.
 
 `--host 0.0.0.0` has no login. Use it only on a closed lab network.
 
@@ -95,14 +87,54 @@ Logs go to `ARGUS_HOME/logs`. On Windows, `start` also keeps the WSL VM awake, b
 5. **Ask:** type a question in the header bar, for example "What happened at the loading dock in the last hour?"
 6. **How it works** shows the architecture with live numbers.
 
+## Inference server
+
+Argus calls two kinds of model server. Run them however suits the lab: on the same GPU machine, on a shared GPU host, or on a platform such as VCF Private AI Foundation.
+
+### Detection: NVIDIA Triton (required)
+
+ag-vision calls Triton over **gRPC** at `TRITON_URL` (`host:port`, no scheme, usually port 8001). The model must be named **`rfdetr`** and keep this interface:
+
+| | Name | Type | Shape | Meaning |
+|---|---|---|---|---|
+| input | `frame` | UINT8 | `[1, H, W, 3]` | one RGB frame. ag-vision sends 576×576. |
+| output | `dets` | FP32 | `[1, 300, 4]` | boxes as centre-x, centre-y, width, height, as fractions of the frame |
+| output | `labels` | FP32 | `[1, 300, 91]` | COCO class logits. Argus keeps class 1, person. |
+
+The repo builds this model and holds its Triton config:
+
+- **The model.** Export RF-DETR Medium (Apache-2.0), then fold the resize and normalisation into the graph, so clients can send raw frames:
+  ```bash
+  uv run --no-project --with "rfdetr[onnx]" python inference/tools/export_rfdetr.py --size medium --out <dir>
+  uv run --no-project --with onnx python inference/tools/add_preprocess.py <dir>/model.onnx <repo>/rfdetr/1/model.onnx
+  ```
+  Each tool writes a `.sha256` beside the file it makes. Check it on the inference host.
+- **The config** is `inference/triton/rfdetr/config.pbtxt`. It runs two copies on the GPU with TensorRT FP16, and caches the engines in `/models/rfdetr/trt_cache`, so change that path if your model repository lives elsewhere. The first load builds the engines and takes minutes.
+- **One way to run it** is `deploy/local/run_triton.sh`. It is our dev setup: Docker plus the NVIDIA Container Toolkit, which `deploy/local/setup_wsl_gpu_docker.sh` installs on Ubuntu or WSL. Set `AG_MODELS_DIR` to the folder that holds `rfdetr/model.onnx`. It binds Triton to 127.0.0.1 only.
+
+To check it, run `curl -X POST <triton-host>:8000/v2/repository/index`. `rfdetr` should be `READY`.
+
+### Following people between cameras: `osnet_ain` on the same Triton (optional)
+
+This is used only for cam6 → cam7 and only when `AG_REID=on`. Its interface:
+
+- input `crops`: UINT8 `[n, 256, 128, 3]`, person crops;
+- output `fingerprint`: FP32 `[n, 512]`, unit length.
+
+Its config is `inference/triton/osnet_ain/config.pbtxt`. The model is built from the torchreid model zoo's OSNet-AIN x1.0 (MSMT17) weights by `inference/tools/add_reid_preprocess.py`. **Those weights are trained on a research-only dataset** and are flagged for legal review in `docs/provenance.md`, so get your own review first. Without this model, leave `AG_REID=off` and everything else works.
+
+### Language model (optional)
+
+This is used for Ask, the shift briefing and alarm triage. It is never on the alarm path.
+
+- Any **OpenAI-compatible `/chat/completions`** endpoint will do, set in `AG_LLM_BASE_URL` (ending in `/v1`) and `AG_LLM_MODEL`.
+- It must accept **tool calls** (for Ask) and **images** (for triage's vision check).
+- We use Gemma 4 26B through Ollama (`ollama pull gemma4:26b`). Gemma has its own terms of use.
+- Argus's rules allow only models of US, UK or EU origin, never PRC origin. Hold a substitute to the same rule.
+
 ## Optional pieces
 
-- **Following people between cameras (cam6 → cam7).** This needs the OSNet-AIN model at `ARGUS_HOME/models/osnet_ain/model.onnx`. It is built from the torchreid model zoo weights by `inference/tools/add_reid_preprocess.py`.
-  - The weights are trained on MSMT17, a research-only dataset, and are flagged for legal review in `docs/provenance.md`. Get your own review before using them.
-  - Without the model, `.env` has `AG_REID=off` and everything else works. Once it is in place:
-    1. set `AG_REID=on`;
-    2. rerun the `triton` step;
-    3. restart.
+- **Following people between cameras (cam6 → cam7).** Serve `osnet_ain` (see above), set `AG_REID=on` in `.env`, and restart.
 - **Your own camera.** Uncomment `cam8` in `vision/cameras.yaml`. Put its RTSP URL, password included, in `.env` as `CAM8_RTSP_URL`, never in the YAML.
   - Draw its zones in the Zones tab.
   - Park a PTZ camera on one preset, because zones are in picture coordinates.
@@ -117,9 +149,8 @@ Logs go to `ARGUS_HOME/logs`. On Windows, `start` also keeps the WSL VM awake, b
 
 | Symptom | Cause and fix |
 |---|---|
-| Cameras play, but nothing is ever detected | Triton is not answering. Run `check`, then `docker logs ag-triton`. On the first start it may still be building engines. |
-| Windows: detection stops after a while, or right after Triton was restarted | WSL went to sleep, or its port forwarding went stale. Run `wsl --shutdown`, then `start` again. Docker and `ag-triton` come back by themselves. |
-| Triton is up but detection never answers | List what loaded with `curl -X POST localhost:8000/v2/repository/index`. A missing re-ID model is expected to show as unavailable, and detection keeps working. |
+| Cameras play, but nothing is ever detected | Triton is not answering on `TRITON_URL`, or `rfdetr` is not `READY`. Run `check`, then list the models (see above). On its first load it may still be building engines. |
+| Triton in WSL (our dev setup): detection stops after a while | WSL stops its VM when no session is open. Keep `wsl -d Ubuntu -- sleep infinity` running. If port 8001 goes stale after a container restart, run `wsl --shutdown` and start again. |
 | `db` fails with a permission error | The bootstrap needs a superuser. Set `GP_ADMIN_USER`, and make sure `pg_hba.conf` lets this machine in for `tw_owner`, `tw_app` and the superuser. |
 | Activity is empty | The devsink isn't writing. Check `ARGUS_HOME/logs/devsink.log`, and check that RabbitMQ and Greenplum show as `ok` in `check`. |
 | Ask, the briefing and triage say they are off | No language model is set, or it doesn't answer. Set `AG_LLM_BASE_URL` and `AG_LLM_MODEL` in `.env`, and restart. |
@@ -129,4 +160,4 @@ Logs go to `ARGUS_HOME/logs`. On Windows, `start` also keeps the WSL VM awake, b
 
 - Stop with Ctrl+C.
 - The recorded history is in Greenplum's `ag_bronze`, `ag_silver` and `ag_gold` schemas in `terriwatch`. The script never deletes it. Clearing it is your call, made by hand.
-- Footage, models, venvs and logs are all under `ARGUS_HOME`. Deleting that folder removes them, and the next `all` rebuilds them.
+- Footage, venvs and logs are all under `ARGUS_HOME`. Deleting that folder removes them, and the next `all` rebuilds them.
