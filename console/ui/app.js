@@ -257,7 +257,7 @@ function layoutTiles() {
   }
   wall.classList.remove("multi");
   $(".center").classList.toggle("watching", focus.length > 0);
-  $("#stage-title").textContent = focus.length ? "Zone occupied" : "Patrol";
+  $("#stage-title").textContent = focus.length ? "Watching" : "Patrol";  // the header pill already says "Zone occupied"
   $("#stage-title").classList.toggle("crit", focus.length > 0);
   if (!focus.length) $("#stage-sub").textContent = "zones clear";  // while watching, watchTick keeps it current
   $("#strip-title").textContent = `${focus.length ? "Other cameras" : "Up next"} · ${reel.querySelectorAll(".tile").length}`;
@@ -343,7 +343,10 @@ function tileState(t, cam) {
   // Hidden ones carry no text and are aria-hidden, so nothing reads a stale "occupied" off an idle tile.
   const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
   $(".banner", t).setAttribute("aria-hidden", String(!lit));
-  $(".banner-text", t).textContent = !lit ? "" : a ? `Zone occupied · ${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside} inside` : ""}` : "Zone occupied";
+  // the red tile already says "occupied": the banner adds only where and how many (the label keeps it for screen readers)
+  const where = a ? `${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside} inside` : ""}` : "";
+  $(".banner-text", t).textContent = lit ? where || "Zone occupied" : "";
+  $(".banner", t).setAttribute("aria-label", lit ? `Zone occupied${where ? ": " + where : ""}` : "");
   const unclosed = S.alarms.some((x) => x.cam_id === cam.cam && x.state !== "CLEARED");
   t.classList.toggle("has-open", unclosed);
   $(".badge-open", t).setAttribute("aria-hidden", String(!unclosed || lit));
@@ -432,7 +435,7 @@ function card(a) {
   c.dataset.id = a.alarm_id;
   c.innerHTML = `<div class="thumb" style="background-image:url('/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}')"></div>
     <div>
-      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${a.occupied ? `<span class="tag in">occupied now</span>` : ""}</div>
+      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></div>
       <div class="t">${esc(a.cam_name)}</div>
       <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.zones.join(", "))}</div>
       <div class="meta" title="${ENTRIES_TIP}">${a.occupied ? `<b>${a.inside} inside now</b>` : "Nobody inside now"} · ${entries(a.people)}</div>
