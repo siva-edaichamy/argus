@@ -209,7 +209,10 @@ function watchTick() {
   const row = $("#lane-row");
   if (!watch.focus || currentView !== "console" || gridOn) { row.style.transform = ""; return; }
   if (!hoverPause) watch.t += dt;
+  // One empty slot is kept at the right end: the rightmost camera drifts across it and its right edge meets
+  // the lane's edge exactly as its turn starts, so it is in sight the whole way (user, 2026-10-26).
   const first = row.querySelector(".tile"), step = first ? first.offsetWidth + 10 : 0;
+  row.style.paddingRight = `${step + 8}px`;
   row.style.transform = watch.lane.length ? `translateX(${(Math.min(watch.t, WATCH_MS) / WATCH_MS) * step}px)` : "";
   if (watch.t >= WATCH_MS) { if (watch.lane.length) rotateWatch(); else watch.t = 0; }
   const sub = !S.occupied[watch.focus] ? "just left the zone"

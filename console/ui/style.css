@@ -134,10 +134,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .wall.multi { display: grid; grid-template-columns: repeat(var(--n, 2), 1fr); gap: 12px; align-content: center; }
 .wall.multi > .tile { position: relative; inset: auto; margin: 0; width: 100%; }
 .wall.multi > .tile:not(.front) { display: none; }
-/* someone in a zone: a lane of the other busy cameras on top, drifting right into the large view below */
-.lane { display: none; position: relative; flex: 0 0 clamp(110px, 24%, 210px); margin-bottom: 12px; overflow: hidden; border-radius: var(--r);
+/* someone in a zone: a lane of the other busy cameras below the large view, drifting right, then up into it */
+.lane { display: none; position: relative; order: 2; flex: 0 0 clamp(110px, 24%, 210px); margin-top: 12px; overflow: hidden; border-radius: var(--r);
   border: 1px dashed color-mix(in srgb, var(--crit) 40%, var(--glass-line)); background: color-mix(in srgb, var(--crit) 5%, transparent);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 5%, #000 92%, transparent); }
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 5%); mask-image: linear-gradient(90deg, transparent, #000 5%); }  /* no fade on the right: the next camera stays fully in view */
 .center.watching .lane { display: block; }
 .lane-row { position: absolute; inset: 8px 0; display: flex; justify-content: flex-end; gap: 10px; padding-right: 8px; will-change: transform; }
 .lane-row > .tile { flex: none; height: 100%; aspect-ratio: 704 / 540; animation: lanein .6s ease; }
