@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from .bus import Publisher
+from .clips import ClipBuffer
 from .config import Camera
 from .detect import Detector
 from .sources import frames
@@ -44,13 +45,14 @@ def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
 class CameraWorker(threading.Thread):
     def __init__(self, cam: Camera, fps: float, bus: Publisher, jpeg_quality: int,
                  detector: Detector | None, site_tz: tzinfo, prefilter: MotionPrefilter | None = None,
-                 reid: Fingerprinter | None = None):
+                 reid: Fingerprinter | None = None, clip_buffer_s: float = 0.0):
         super().__init__(name=cam.id, daemon=True)
         self.cam, self.fps, self.bus, self.q = cam, fps, bus, jpeg_quality
         self.detector, self.site_tz = detector, site_tz
         self.prefilter = prefilter  # None: every frame goes to the detector
         self.reid = reid if cam.links else None  # only cameras a person can walk between are fingerprinted
         self.crops = CropBook()
+        self.clips = ClipBuffer(clip_buffer_s) if clip_buffer_s > 0 else None  # for alarm clips (clips.py)
         self.zones: list[Zone] = list(cam.zones)  # replaced whole when the console publishes new zones
         self.zones_version: int | str = "cameras.yaml"
         self._retired: list[Zone] = []           # zones removed while someone was alarmed in them
@@ -148,7 +150,7 @@ class CameraWorker(threading.Thread):
 
     def run(self) -> None:
         next_health = 0.0
-        for captured_at, rgb in frames(self.cam.url, self.fps, self.cam.max_width):
+        for captured_at, rgb in frames(self.cam.url, self.fps, self.cam.max_width, self.clips):
             now = time.monotonic()
             self.size = (rgb.shape[1], rgb.shape[0])
             live: list[Track] = []

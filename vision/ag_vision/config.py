@@ -46,6 +46,7 @@ class Settings:
     prefilter: bool = False  # AG_PREFILTER: CPU motion prefilter in front of the GPU (off = every frame to the GPU)
     prefilter_settings: PrefilterSettings = field(default_factory=PrefilterSettings)
     reid: bool = True  # AG_REID: fingerprints for following people between linked cameras
+    clip_buffer_s: float = 60.0  # AG_CLIP_BUFFER_S: seconds of each camera's video kept for alarm clips (0 = off)
 
 
 def _footage_dir() -> Path:
@@ -137,4 +138,5 @@ def load() -> Settings:
         prefilter=enabled_by_env(),
         prefilter_settings=PrefilterSettings.from_env(),
         reid=reid_by_env(),
+        clip_buffer_s=float(os.environ.get("AG_CLIP_BUFFER_S", "60")),
     )

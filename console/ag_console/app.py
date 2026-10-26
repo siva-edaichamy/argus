@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from . import dash
 from .agent import Agent, Briefing
 from .alarms import AlarmBook
+from .clips import ClipKeeper
 from .db import pool
 from .zones import Invalid, ZoneStore
 from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer
@@ -116,6 +117,7 @@ async def lifespan(_: FastAPI):
         triage.start()
     if pool.configured:
         threading.Thread(target=_zones_boot, name="zones-boot", daemon=True).start()
+        clips.start()
     yield
 
 
@@ -255,6 +257,17 @@ def _frame(cam: str) -> bytes | None:
 
 
 triage = Triage(lambda: agent.cfg, book, _zone_config, _frame)
+clips = ClipKeeper(book, VISION_URL, triage.is_alive)
+
+
+@app.get("/api/alarms/{alarm_id}/clip.mp4")
+def alarm_clip(alarm_id: str) -> Response:
+    """The alarm's stored clip, read back from the data lake (HDFS, through Greenplum)."""
+    _gp()
+    data = clips.video(alarm_id)
+    if data is None:
+        raise HTTPException(404, "no clip stored for this alarm")
+    return Response(data, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})
 
 
 def _gp():
@@ -298,6 +311,7 @@ def stack() -> dict:
                                     (SELECT count(*) FROM ag_silver.zone_policy WHERE NOT retired) AS policies,
                                     (SELECT count(*) FROM ag_silver.handoff) AS handoffs,
                                     (SELECT count(DISTINCT alarm_id) FROM ag_gold.triage_run) AS triaged,
+                                    (SELECT count(*) FROM ag_silver.alarm_audit WHERE action = 'clip_stored') AS clips,
                                     (SELECT count(*) FROM ag_gold.triage_verdict) AS judged,
                                     (SELECT count(*) FROM ag_gold.triage_verdict WHERE verdict = 'agree') AS agreed""")[0]
             _stack_cache.update(at=_t.monotonic(), rows=r)
@@ -307,6 +321,8 @@ def stack() -> dict:
             "agent": {"model": agent.cfg["model"], "questions": agent.asked, "tool_calls": agent.tool_calls},
             "follow": follower.view(),
             "triage": {"runs": triage.runs, "on": triage.is_alive()},
+            "clips": {"on": clips.on, "stored": clips.stored, "held": len(clips._held), "uploading": clips.uploading, "missed": clips.missed,
+                      "failed": clips.errors, "last_error": clips.last_error},
             "egress": {"cloud_calls": 0, "bytes": 0}}
 
 

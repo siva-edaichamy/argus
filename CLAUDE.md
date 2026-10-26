@@ -38,6 +38,7 @@ It is a Broadcom/Tanzu demo for a US Federal agency to highlight the art of the 
   - Fingerprints travel only on the transient `ag.reid` queue and live only in the follower's memory. They never go on a stream or into Greenplum.
   - They are dropped when the walking window passes, or at once when the alarm is cleared.
   - A link is a *possible* match, and the UI words it that way.
+  - **Alarm clips** (user decision 2026-10-26) are the camera's own video of an alarm that needs review, kept as evidence in the data lake. They are never processed for identity, never kept for Routine alarms, and never in git.
 - **No network at runtime.** No CDN, Google Fonts, telemetry or model download on first run. Vendor everything and checksum the weights. No cloud AI service is ever in the path.
 - **Licences.** Apache-2.0, MIT or BSD only.
   - **No AGPL**, so no `ultralytics` YOLO, and no GPL in shipped code.
@@ -85,7 +86,8 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | Greenplum 7.7, database `terriwatch` | external, user-provided | live |
 | SCDF `jdbc-sink` | — | `ag_console.devsink` stands in. It reads the same streams and writes the same tables |
 | Ask model (Gemma 4 26B) | Ollama host (`AG_LLM_BASE_URL`) | live. Target: the GenAI `ai-models` binding |
-| GemFire, Tanzu Data Lake | — | not built. GemFire waits on the tile; alarms and the fingerprint gallery live in the console's memory, the record in Greenplum |
+| Tanzu Data Lake (HDFS) | the Hadoop cluster `fusion_int` uses, reached only by Greenplum through the PXF server `hdfs` (HDFS user `fusion`) | alarm clips live. **Dev writes to `/tmp/argus-clips`** (`AG_CLIP_ROOT` in `.env`) until an HDFS admin creates `/argus-lake/clips` owned by `fusion`; then drop that line and rerun `db/apply.py` |
+| GemFire | — | not built: waits on the tile. Alarms and the fingerprint gallery live in the console's memory, the record in Greenplum |
 | Foundation API and apps (`*.sys` / `*.apps` DNS) | — | **not resolvable from the workstation**, so no `cf push` and no SCDF yet |
 
 ## Components
@@ -199,6 +201,13 @@ The zone editor is the source of truth:
 - **Every decision is reviewable** (user request 2026-10-26): Activity → *Triage decisions* lists one row per alarm, cleared ones included, read from `ag_gold.triage_run` (its latest look, the path of earlier priorities, the rule, the reasons, the look-for, the vision check and the officer's verdict), per site or per camera. How it works explains the three steps and the rules; `TRIAGE_RULES` in `stack.js` mirrors `rubric()`, so change both together.
 - The security officer can **Agree / Disagree**. Runs and verdicts are alarm actions (`triaged`, `triage_verdict`) on `ag.alarm-events`, so they land in `alarm_audit` with the facts used. `ag_gold.triage_run`, `triage_verdict` and `triage_agreement` measure it. Triage precision is `MEASURE` until enough alarms are judged.
 
+**Alarm clips** (`vision/ag_vision/clips.py`, `console/ag_console/clips.py`; user request 2026-10-26). Cameras stream constantly and nothing is recorded by default.
+- ag-vision keeps the last `AG_CLIP_BUFFER_S` (60) seconds of each camera's **compressed packets, exactly as the camera sent them**, on one continuous wall-clock timeline (a looped file restarts at zero; a reconnect starts a new stream). A clip is a remux, never a re-encode: no GPL encoder, about 25-50 ms of CPU. It starts on the keyframe at or before the asked start, so it runs longer than asked by up to one keyframe interval (16 s in the MEVA loops; 1-2 s on most cameras).
+- `GET /cams/{cam}/clip.mp4?start=&end=` (epoch seconds) cuts one; 410 when the start has left the buffer. Muxing copies the codec settings from a one-frame template made while the source was open: a stream built by hand from codec name and extradata muxes but does not decode.
+- The console's keeper fetches each alarm's clip (`AG_CLIP_PRE_S` 5 before to `AG_CLIP_POST_S` 15 after it is raised) as soon as that window has passed, then keeps it only if the alarm needs review, as the Alarms pane splits them: Review, Urgent or a failed look store at once; Routine is held in memory in case a later look raises it, and dropped when cleared or after 10 min; unlooked alarms wait for triage, up to 5 min; triage off stores every alarm. At most 20 clips wait.
+- Storing is one row into `ag_bronze.clip_out`, a PXF writable table (Parquet, the MP4 in `video`): Greenplum writes HDFS, so the console has no Hadoop client or route. Uploads run on their own thread and connection (300 s timeout), sent as base64 text. The alarm records `clip_stored` with the size, SHA-256 and window (alarm_audit), never the video. The alarm detail view plays it, read back through `ag_bronze.clip` (last 8 kept in memory).
+- Off the alarm path entirely. Without PXF in the database the tables are skipped and the keeper stays off.
+
 **Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
 - **Live**, three panes:
   - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over any pane pauses it. With someone in a zone the centre splits: a *lane* below the large view holds the other cameras with someone in a zone, drifting slowly left to right. The camera whose right edge reaches the lane's end moves up into the large view for 30 s, then rejoins the lane on the left; it never drifts out of sight (an empty slot is kept at the right end). Sizes never change with how many cameras are busy (the user asked for this, 2026-10-26). A camera stays in the rotation until 8 s after its zone clears. An alarm never waits on an animation: the first busy camera goes straight to the large view;
@@ -236,7 +245,7 @@ Keep engineering numbers (fps, detector ms, latency, confidence, pixel heights) 
 ## Data (Greenplum)
 
 - **Schemas:**
-  - `ag_bronze`: `zone_event`, `camera_health`;
+  - `ag_bronze`: `zone_event`, `camera_health`; `clip_out` / `clip`, PXF external tables over the alarm clips on HDFS (`006_clips.sql`, location from `.env`, filled in by `db/apply.py`);
   - `ag_silver`: `track`, `alarm` (with `incident_id`), `alarm_audit`, `handoff`, `zone`, `zone_policy`, `zone_audit`;
   - `ag_gold`: views such as `zone_entry`, `alarm_response` and `fa_hourly`.
 - **Roles:** `tw_owner` for DDL, `tw_app` for the apps.
@@ -306,7 +315,9 @@ cd vision && $VENV/vision/Scripts/python ../eval/handoff_check.py          # han
 
 Re-ID model, once: `$VENV/reid/Scripts/python inference/tools/add_reid_preprocess.py <osnet_ain_x1_0_msmt17.onnx> %LOCALAPPDATA%/argus/models/osnet_ain/model.onnx`, then rerun `run_triton.sh`. The threshold calibration is `eval/reid_threshold.py`.
 
-Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`, `AG_BRIEF_EVERY_S`.
+Alarm clips need, once: the PXF extension in `terriwatch` with `GRANT SELECT, INSERT ON PROTOCOL pxf TO tw_owner` (done on the dev cluster; `db/bootstrap.py` does it on a new one), and the HDFS directory owned by the PXF service user (an HDFS admin: `hdfs dfs -mkdir -p /argus-lake/clips && hdfs dfs -chown fusion:hadoop /argus-lake /argus-lake/clips`).
+
+Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP_ROOT`, `AG_PXF_SERVER`, `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`, `AG_BRIEF_EVERY_S`.
 
 ## Gotchas (each one cost real time)
 
@@ -321,6 +332,9 @@ Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=
 - **ag-vision replays the last zone config at startup.** After renaming a camera ID, re-publish the config before starting ag-vision, or old zones land on the new ID.
 - **OneDrive locks files mid-write.** Keep venvs, footage and weights in `%LOCALAPPDATA%`.
 - **In shell heredocs, backticks break bash.** Put patch scripts in a file first. With `grep`/`tee` in a pipe, use `--line-buffered`, or the results only show at the end.
+- **pg8000 sends a `bytes` parameter about 6x slower than text of the same size** (3 MB: 50 s vs 8 s over the dev VPN, which itself manages about 0.4 MB/s up). Send large binaries as base64 text and `decode(..., 'base64')` in SQL. A client timeout does not cancel the insert: the row may still land.
+- **External tables reject `COMMENT ON TABLE`** ("is not a table"), and plpgsql evaluates `'x'::regclass` even after a false `AND`: use `to_regclass()`.
+- **PyAV MP4 to `BytesIO`**: `movflags=+faststart` fails at close (it rereads the output); plain MP4 is fine.
 - **pg8000 autocommits.** Use `pool.tx()` for multi-statement work. The pool reads `.env` lazily, so call `load_dotenv` first in scripts.
 
 ## Coding standards
@@ -343,6 +357,7 @@ Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=
 - CPU prefilter;
 - following across cameras on cam6 ↔ cam7, with incidents, trails and the handoff record;
 - alarm triage (Routine / Review / Urgent) with Agree / Disagree, recorded for measurement;
+- alarm clips for alarms that need review, on HDFS through Greenplum PXF, playable from the alarm;
 - load, re-ID and handoff evaluations.
 
 **Next:**
@@ -352,6 +367,8 @@ Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=
 4. FA/h and recall against MEVA ground truth, in Greenplum.
 5. SCDF processors and the `cf push` deployment once the foundation is reachable; the A100 / Private AI Foundation host.
 6. The uplink-disconnected rehearsal.
+
+**Alarm clips, next:** the `/argus-lake/clips` directory (HDFS admin); retention (PXF cannot delete, so an HDFS job, plus compacting one-file-per-clip into larger files at scale); clips in the Activity triage log.
 
 **Waiting on the user:**
 - foundation DNS reachability;

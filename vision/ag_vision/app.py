@@ -46,7 +46,7 @@ async def lifespan(_: FastAPI):
         # gRPC channel stalled every minute or two (2026-10-23); five had stalled about once an hour.
         detector = Detector(s.triton_url, threshold=s.det_threshold) if s.triton_url else None
         w = CameraWorker(cam, s.fps, bus, s.jpeg_quality, detector, s.site_tz,
-                         MotionPrefilter(s.prefilter_settings) if on else None, fingerprinter)
+                         MotionPrefilter(s.prefilter_settings) if on else None, fingerprinter, s.clip_buffer_s)
         workers[cam.id] = w
         w.start()
     if s.rabbit_uri:
@@ -109,6 +109,21 @@ def snapshot(cam: str) -> Response:
     if w.jpeg is None:
         raise HTTPException(503, "no frame yet")
     return Response(w.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/cams/{cam}/clip.mp4")
+def clip(cam: str, start: float, end: float) -> Response:
+    """The camera's own video for [start, end] (epoch seconds), cut from the rolling buffer. Only the console
+    asks, once triage says an alarm needs review; 410 when the start has already left the buffer."""
+    w = _worker(cam)
+    if w.clips is None:
+        raise HTTPException(404, "clips are off (AG_CLIP_BUFFER_S=0)")
+    if not 0 < end - start <= 120:
+        raise HTTPException(400, "a clip is 0 to 120 s")
+    data = w.clips.clip(start, end)
+    if data is None:
+        raise HTTPException(410, "not in the buffer")
+    return Response(data, media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/cams/{cam}/mjpeg")

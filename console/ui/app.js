@@ -598,9 +598,22 @@ function openModal({ cam, alarm }) {
   const body = $("#modal-body");
   body.innerHTML = "";
   const t = makeTile(c, true); t.id = "modal-tile"; body.appendChild(t);
-  body.appendChild(h("div", "side")).id = "modal-side";
+  // The side panel is redrawn on every push, except the clip slot: a redraw would restart a playing clip
+  const side = body.appendChild(h("div", "side")); side.id = "modal-side";
+  for (const id of ["modal-top", "modal-clip", "modal-bottom"]) side.appendChild(h("div")).id = id;
   $("#modal").hidden = false;
   renderModal();
+}
+// The alarm's stored clip (clips.py): kept for alarms that need review, read back from the data lake on play.
+// Redrawn only when the alarm or its clip changes, so a clip keeps playing while the alarm updates.
+function renderClip(a) {
+  const box = $("#modal-clip"); if (!box) return;
+  const key = a?.clip ? a.alarm_id : "";
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.innerHTML = key ? `<div class="clip"><div class="clip-h">Recorded clip <span>${a.clip.seconds} s from ${fmtTime(a.clip.start)}</span></div>
+    <video controls preload="none" playsinline poster="/api/alarms/${a.alarm_id}/crop.jpg" src="/api/alarms/${a.alarm_id}/clip.mp4"></video>
+    <div class="clip-f">Kept in the data lake: alarms that need review keep a clip of their first moments. Loading can take a few seconds.</div></div>` : "";
 }
 function closeModal() { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; modalAlarm = modalCam = null; }
 $("#modal-close").onclick = closeModal;
@@ -612,21 +625,23 @@ function renderModal() {
   const c = S.cameras.find((x) => x.cam === modalCam); const t = $("#modal-tile");
   if (c && t) tileState(t, c);
   const a = S.alarms.find((x) => x.alarm_id === modalAlarm) || S.alarms.find((x) => x.cam_id === modalCam && x.state !== "CLEARED");
-  const side = $("#modal-side");
+  const side = $("#modal-side"), top = $("#modal-top"), bottom = $("#modal-bottom");
   const rows = (pairs) => pairs.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
   // engineering numbers stay one click away, folded; the re-render every push keeps each fold as it was
   const folds = new Set([...side.querySelectorAll("details[data-fold][open]")].map((d) => d.dataset.fold));
   const reopen = () => folds.forEach((f) => { const d = side.querySelector(`details[data-fold="${f}"]`); if (d) d.open = true; });
   const tech = (pairs) => `<details class="tech" data-fold="tech"><summary>Technical</summary>${rows(pairs)}</details>`;
+  renderClip(a);
   if (!a) {
-    side.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam.replace("cam", "Cam ")], ["Picture", c.mode === "ir" ? "Thermal" : "Day"],
+    bottom.innerHTML = "";
+    top.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam.replace("cam", "Cam ")], ["Picture", c.mode === "ir" ? "Thermal" : "Day"],
       ["People in view", c.tracks], ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ") || "none"]])}
       <p class="hedge">No open alarm on this camera.</p>
       ${tech([["Frame rate", `${c.fps} fps`], ["Person detector", `${c.det_ms} ms per frame`]])}`;
     reopen();
     return;
   }
-  side.innerHTML = `<h3>Zone alarm <span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></h3>
+  top.innerHTML = `<h3>Zone alarm <span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></h3>
     <div class="acts">
       ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
       ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
@@ -636,8 +651,8 @@ function renderModal() {
     ${triageBox(a)}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
     ${trailFull(a)}
-    <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Clothing description: not available in this demo."} The system describes; it never identifies.</p>
-    <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
+    <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Clothing description: not available in this demo."} The system describes; it never identifies.</p>`;
+  bottom.innerHTML = `<div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
     ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`],
       ...(a.triage?.priority ? [["Triage", `run ${a.triage.runs} · ${(a.triage.ms / 1000).toFixed(1)} s${a.triage.prior && a.triage.prior !== a.triage.priority ? ` · was ${a.triage.prior}` : ""}`],
         ...(a.triage.notes || []).map((n) => ["Triage check", esc(n)])] : [])])}`;

@@ -43,7 +43,7 @@ const NODES = {
   gem: [1080, 225, 235, "", "bolt", "GemFire", "Open alarms, live tracks, fingerprints", "In-memory hot state"],
   scdf: [1080, 430, 235, "", "flow", "Data Flow", "Streams events into the warehouse", "Spring Cloud Data Flow"],
   db: [1080, 556, 235, "", "db", "Greenplum", "Every event and decision, analysed", "Analysis in-database"],
-  lake: [1080, 682, 235, "", "lake", "Tanzu Data Lake", "Long-term archive", "Read through Greenplum"],
+  lake: [1080, 682, 235, "", "lake", "Tanzu Data Lake", "Clips of alarms that need review", "Written through Greenplum (PXF)"],
   llm: [255, 664, 170, "ai", "chat", "Language model", "Ask, briefing, triage", "Gemma 4 26B · Google"],
   det: [447, 664, 170, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On Triton"],
 };
@@ -77,6 +77,7 @@ const METRIC = {
   det: () => `${avgDet()} ms per frame`,
   llm: () => `${ST.agent?.questions ?? 0} questions answered`,
   tri: () => ST.triage?.on ? `${num(ST.rows?.triaged)} alarms triaged` : "off: no language model",
+  lake: () => ST.clips?.on ? `${num(ST.rows?.clips)} alarm clips${ST.clips.failed ? ` · ${ST.clips.failed} not stored` : ""}` : "clips off",
   gem: () => `${ST.follow?.held ?? 0} fingerprints · ${ST.follow?.links ?? 0} handoffs`,
 };
 
@@ -178,7 +179,7 @@ function fitStack() {
 async function loadStack() {
   try {
     const d = await (await fetch("/api/stack")).json();
-    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow; ST.triage = d.triage;
+    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow; ST.triage = d.triage; ST.clips = d.clips;
     if (ST.lastTriage != null && d.triage?.runs > ST.lastTriage) pulse(["bell", "tri", "llm"]);
     ST.lastTriage = d.triage?.runs ?? null;
     const now = Date.now();

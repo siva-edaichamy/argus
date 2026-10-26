@@ -2,9 +2,11 @@
 
     uv run --no-project --with psycopg2-binary --with python-dotenv python db/bootstrap.py
 
-Run before db/apply.py on a cluster that has never held Argus. Reads the role names and passwords from the
-repo .env (GP_OWNER_USER/GP_OWNER_PASSWORD, GP_USER/GP_PASSWORD) and the superuser from GP_ADMIN_USER
-(default gpadmin) and GP_ADMIN_PASSWORD, prompting for the password if it is not set; neither is stored.
+Run before db/apply.py on a cluster that has never held Argus. Where the cluster has PXF, it also enables it
+in the database and lets tw_owner create PXF tables, for alarm clips on HDFS (006_clips.sql). Reads the role
+names and passwords from the repo .env (GP_OWNER_USER/GP_OWNER_PASSWORD, GP_USER/GP_PASSWORD) and the
+superuser from GP_ADMIN_USER (default gpadmin) and GP_ADMIN_PASSWORD, prompting for the password if it is
+not set; neither is stored.
 Idempotent and brownfield-safe: creates what is missing, never DROPs, never changes an existing role's
 password. The privileges match the dev cluster: tw_owner owns the schemas, tw_app may read, insert and
 update the tables tw_owner creates there (001_core.sql then takes UPDATE back on the audit table).
@@ -63,6 +65,15 @@ def main() -> int:
             cur.execute(sql.SQL("ALTER DEFAULT PRIVILEGES FOR ROLE {} IN SCHEMA {} "
                                 "GRANT SELECT, INSERT, UPDATE ON TABLES TO {}").format(o, s, a))
         print(f"schemas {', '.join(SCHEMAS)}: ready (owner {owner}, {app} may read, insert, update)")
+        # Alarm clips go to HDFS through PXF (006_clips.sql). Optional: without PXF on the cluster, clips stay off.
+        cur.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'pxf'")
+        if cur.fetchone():
+            cur.execute("CREATE EXTENSION IF NOT EXISTS pxf")
+            cur.execute(sql.SQL("GRANT SELECT, INSERT ON PROTOCOL pxf TO {}").format(o))
+            print(f"pxf: ready ({owner} may create PXF external tables); alarm clips also need the HDFS "
+                  "directory, see docs/lab-setup.md")
+        else:
+            print("pxf: not installed on this cluster; alarm clips stay off")
     print("next: db/apply.py")
     return 0
 

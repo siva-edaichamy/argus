@@ -132,6 +132,35 @@ This is used for Ask, the shift briefing and alarm triage. It is never on the al
 - We use Gemma 4 26B through Ollama (`ollama pull gemma4:26b`). Gemma has its own terms of use.
 - Argus's rules allow only models of US, UK or EU origin, never PRC origin. Hold a substitute to the same rule.
 
+## Alarm clips in Hadoop (optional)
+
+Cameras stream all the time, and Argus records nothing by default. ag-vision keeps only the last minute of each camera in memory. When an alarm needs review, the console keeps a clip of it in your Hadoop (HDFS) data lake, from 5 s before the alarm to 15 s after. The clip is the camera's own video, with no re-encoding, and it plays from the alarm's detail view. Routine alarms keep no clip.
+
+Greenplum is the only part that talks to Hadoop, through PXF, as in the `fusion_int` project. So the apps need no Hadoop client and no route to the cluster. You need:
+
+1. **PXF on your Greenplum, with a server definition for your Hadoop cluster.** `fusion_int/deploy/pxf/README.md` walks through it: NameNode address, Kerberos, replication. Argus uses the server named `hdfs` unless you set `AG_PXF_SERVER`.
+2. **PXF enabled in the `terriwatch` database.** `db/bootstrap.py` does this when PXF is installed. By hand, as a superuser in `terriwatch`:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS pxf;
+   GRANT SELECT, INSERT ON PROTOCOL pxf TO tw_owner;
+   ```
+3. **An HDFS directory owned by the user PXF writes as.** That is `pxf.service.user.name` in the server's `pxf-site.xml`. As an HDFS superuser:
+   ```bash
+   hdfs dfs -mkdir -p /argus-lake/clips
+   hdfs dfs -chown -R <pxf user>:<group> /argus-lake
+   ```
+   For a different path, set `AG_CLIP_ROOT` in `.env`, without the leading slash.
+4. **Rerun `python scripts/lab_setup.py db`, then restart.** This creates `ag_bronze.clip_out`, which writes clips, and `ag_bronze.clip`, which reads them back. How it works then counts alarm clips on the Tanzu Data Lake box.
+
+Without PXF, the clip tables are skipped and everything else works.
+
+Plan for these:
+
+- **Size.** A clip is the camera's own bitrate times about 20 s, plus up to one keyframe interval. That is about 5 MB for the SD loops and 15 MB for the 720p ones. Use cameras' sub-streams where you can.
+- **Bandwidth.** Each clip travels from the console host to Greenplum once, then from Greenplum to HDFS. On a site network this takes a second. Over a slow VPN it can take a minute, but uploads queue and never hold up alarms.
+- **Retention.** PXF writes files but cannot delete them, so retention is an HDFS job for your admin. Every clip is a separate Parquet file, so compact them at scale.
+- **Policy.** These are video recordings of people. Agree how long they are kept and who may see them before turning this on outside a lab.
+
 ## Optional pieces
 
 - **Following people between cameras (cam6 → cam7).** Serve `osnet_ain` (see above), set `AG_REID=on` in `.env`, and restart.
@@ -151,6 +180,7 @@ This is used for Ask, the shift briefing and alarm triage. It is never on the al
 |---|---|
 | Cameras play, but nothing is ever detected | Triton is not answering on `TRITON_URL`, or `rfdetr` is not `READY`. Run `check`, then list the models (see above). On its first load it may still be building engines. |
 | Triton in WSL (our dev setup): detection stops after a while | WSL stops its VM when no session is open. Keep `wsl -d Ubuntu -- sleep infinity` running. If port 8001 goes stale after a container restart, run `wsl --shutdown` and start again. |
+| Clips are not stored ("not stored" on How it works) | Check the console log for the PXF error. `Permission denied ... inode="/..."` means the HDFS directory is missing or not owned by the PXF user (step 3 above). |
 | `db` fails with a permission error | The bootstrap needs a superuser. Set `GP_ADMIN_USER`, and make sure `pg_hba.conf` lets this machine in for `tw_owner`, `tw_app` and the superuser. |
 | Activity is empty | The devsink isn't writing. Check `ARGUS_HOME/logs/devsink.log`, and check that RabbitMQ and Greenplum show as `ok` in `check`. |
 | Ask, the briefing and triage say they are off | No language model is set, or it doesn't answer. Set `AG_LLM_BASE_URL` and `AG_LLM_MODEL` in `.env`, and restart. |

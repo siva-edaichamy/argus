@@ -55,6 +55,7 @@ class Alarm:
     trail: list[dict] = field(default_factory=list)              # handoff steps, oldest first
     trail_crops: dict[str, bytes] = field(default_factory=dict)  # handoff_id -> the other camera's crop
     triage: dict | None = None   # advisory priority from triage.py; never changes the alarm's state
+    clip: dict | None = None     # the stored clip's size, hash and window (clips.py); the video is on HDFS
 
     @property
     def occupied(self) -> bool:
@@ -69,7 +70,7 @@ class Alarm:
             "people": len(self.seen), "last_activity": self.last_activity.isoformat() if self.last_activity else None,
             "score": round(self.score, 2), "box_h_px": self.box_h_px, "has_crop": self.crop is not None,
             "audit": self.audit, "incident_id": self.incident_id or self.alarm_id, "trail": self.trail,
-            "triage": self.triage,
+            "triage": self.triage, "clip": self.clip,
         }
 
 
@@ -260,6 +261,18 @@ class AlarmBook:
             self._emit("triage_verdict", a, by)
             self._bump()
             return a.view()
+
+    def set_clip(self, alarm_id: str, info: dict) -> None:
+        """A clip of this alarm is in the data lake: the record says so, with its size and hash."""
+        with self._lock:
+            a = self._alarms.get(alarm_id)
+            if a is None:
+                return
+            a.clip = info
+            a.audit.append({"at": info["stored_at"], "action": "CLIP STORED", "by": "argus-clips",
+                            "note": f"{info['seconds']} s"})
+            self._emit("clip_stored", a, "argus-clips")
+            self._bump()
 
     def crop(self, alarm_id: str) -> bytes | None:
         a = self._alarms.get(alarm_id)
