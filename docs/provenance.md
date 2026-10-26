@@ -41,6 +41,7 @@ OSNet-AIN is now in the runtime path (above); the rest were evaluation only. The
 | Ollama | A100 | MIT | VLM serving |
 | MediaMTX v1.21.1 | Tanzu Platform (ag-cams); dev RTSP test (`deploy/local/mediamtx-test.yml`) | MIT | looped RTSP. Windows build verified by GitHub sha256 digest |
 | RabbitMQ, SCDF, Spring Boot / Cloud Stream | Tanzu Platform | MPL-2.0 / Apache-2.0 | Tanzu service tiles |
+| RabbitMQ Docker image `rabbitmq:4.2-management` (Docker Official Image) | lab setup only (`scripts/lab_setup.py rabbit`), when the lab has no broker | MPL-2.0 | not used where a broker exists |
 | PyAV / opencv-python wheels | ag-vision | BSD / Apache-2.0, **bundled FFmpeg is LGPL** | decode only. LGPL dynamic linking: flag for legal review |
 | FastAPI, Uvicorn, pika, python-dotenv | ag-console, ag-vision | MIT / BSD-3 / BSD-3 / BSD-3 | |
 | Barlow, IBM Plex Mono fonts | ag-console (`ui/vendor/fonts`, checksummed) | SIL OFL 1.1 | vendored woff2; OFL texts alongside. OFL is a font licence, not Apache/MIT/BSD: flag for review |

@@ -96,7 +96,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | `vision/cameras.yaml` | Cameras, their sources and default zones |
 | `console/ag_console/` | **ag-console**: FastAPI on 8095. SSE `/api/stream`, alarms, `/api/dash/*`, `/api/ask`, `/api/zones` and `/api/policies`, `/api/stack`. `devsink.py` is the SCDF stand-in |
 | `console/ui/` | Vanilla JS, no build step. `app.js` (wall and alarms), `dash.js` (dashboard and Ask), `zones.js` (editor), `stack.js` (architecture). Fonts vendored |
-| `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent |
+| `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent. `db/bootstrap.py` creates the database, roles and schemas on a new cluster (superuser, once; never DROPs) |
 | `inference/` | Triton model configs (`rfdetr`, `osnet_ain`) and export tools. Weights live in `%LOCALAPPDATA%\argus\models` |
 | `deploy/local/` | Triton in WSL, MediaMTX RTSP test, `rtsp_publish.py` (loops a file into RTSP) |
 | `deploy/cf/` | Foundation service creation (run only with the user's OK) |
@@ -278,6 +278,8 @@ Rejected or excluded:
 - **Handoff on cam6 ↔ cam7**, offline over the 10-minute loops: 45 links. By eye from one crop each, 23 look right, 8 wrong and 14 can't be told. Precision and recall are `MEASURE` until crossings are hand-labelled.
 
 ## Running it (dev)
+
+**A new lab** (someone else's machine): `docs/lab-setup.md`, driven by `scripts/lab_setup.py` (stdlib only; steps `env rabbit venvs footage models triton db check start`, or `all`). Keep it in step when a service, variable or setup step changes.
 
 Python venvs live **outside OneDrive** at `%LOCALAPPDATA%\argus\venvs\{vision,console,reid}`. Set `UV_PROJECT_ENVIRONMENT` before `uv sync`.
 
