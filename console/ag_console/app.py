@@ -133,7 +133,8 @@ def _state() -> dict:
 def config() -> dict:
     # The browser gets video from the console, never from ag-vision directly: a viewer elsewhere (ngrok,
     # a CF route) can't reach ag-vision's address, and on CF the console is the only route anyway.
-    return {"vision_url": "/api"}
+    # triage: whether new-alarm pop-ups wait for it (Routine gets none) or show at once
+    return {"vision_url": "/api", "triage": triage.is_alive()}
 
 
 _frames: dict[str, tuple[float, bytes]] = {}

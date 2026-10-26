@@ -9,6 +9,7 @@ const since = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 10
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
 let VISION = "/api";  // camera frames come through the console (see /api/config)
+let TRIAGE_ON = false;  // from /api/config: pop-ups wait for triage only when it runs
 let S = { cameras: [], alarms: [], occupied: {}, system: {} };
 let firstState = true;
 const known = new Set();     // alarm ids already announced
@@ -552,13 +553,27 @@ function renderQueue() {
 }
 
 /* ---------- popup ---------- */
+// No pop-up for a Routine alarm (user, 2026-10-26). The alarm itself never waits: its card and the lit camera
+// show at once. Only the pop-up and chime wait for triage's first look (about 10 s), and give up waiting after
+// POPUP_WAIT_MS, on a triage error, or as soon as the alarm is Review or Urgent.
+const POPUP_WAIT_MS = 20000;
+const heldToasts = new Map();  // alarm_id -> when it was raised here
+function releaseToasts() {
+  for (const [id, t0] of heldToasts) {
+    const a = S.alarms.find((x) => x.alarm_id === id), t = a?.triage || {};
+    if (!a || a.state !== "NEW" || (t.status === "done" && t.priority === "Routine")) { heldToasts.delete(id); continue; }
+    if (TRI_RANK[t.priority] !== undefined || t.status === "error" || Date.now() - t0 > POPUP_WAIT_MS) { heldToasts.delete(id); toast(a); }
+  }
+}
+setInterval(releaseToasts, 1000);
+
 function toast(a, why) {
   const t = h("div", "toast");
   const ms = 10000;
   t.innerHTML = `<img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="">
     <div>
       <div class="k"><span class="pulse"></span>Alarm · ${esc(a.cam_id.replace("cam", "Cam "))}${a.mode === "ir" ? " · thermal" : ""}</div>
-      <div class="h">${why ? `${triChip(a.triage)} ${esc(why)}` : "Person in protected zone"}</div>
+      <div class="h">${why ? `${triChip(a.triage)} ${esc(why)}` : `${a.triage?.priority ? `${triChip(a.triage)} ` : ""}Person in protected zone`}</div>
       <div class="d">${esc(a.cam_name)} — ${esc(a.zones.join(", "))}</div>
       <div class="m">Raised ${fmtTime(a.raised_at)}</div>
       <div class="acts">
@@ -656,14 +671,17 @@ function apply(next) {
   S = next;
   if (S.cameras.length && (!hadCams || S.cameras.length !== tiles.size)) buildWall();
   for (const a of S.alarms) {
-    if (!known.has(a.alarm_id)) { known.add(a.alarm_id); if (!firstState && a.state === "NEW") toast(a); }
+    if (!known.has(a.alarm_id)) {
+      known.add(a.alarm_id);
+      if (!firstState && a.state === "NEW") { if (TRIAGE_ON) heldToasts.set(a.alarm_id, Date.now()); else toast(a); }
+    }
   }
   firstState = false;
   renderWall(); renderQueue(); renderModal();
 }
 
 async function start() {
-  try { VISION = (await (await fetch("/api/config")).json()).vision_url.replace(/\/$/, ""); } catch {}
+  try { const c = await (await fetch("/api/config")).json(); VISION = c.vision_url.replace(/\/$/, ""); TRIAGE_ON = !!c.triage; } catch {}
   setView(store.get("ag-view", "console"));
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");
