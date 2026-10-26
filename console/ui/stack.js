@@ -24,7 +24,7 @@ const ICON = {
 const W = 1360, H = 900, NH = 104;
 // Containers: [class, x, y, w, h, label, note]
 const BOXES = [
-  ["vcf", 205, 140, 1140, 745, "VMware Cloud Foundation (VCF)", "private cloud on your site"],
+  ["vcf", 205, 140, 1140, 745, "VCF Edge", ""],
   ["tp", 228, 180, 612, 410, "Tanzu Platform", ""],
   ["app", 246, 372, 576, 196, "Argus vision app", "one instance per camera"],
   ["tdi", 1065, 180, 265, 690, "Tanzu Data Intelligence", ""],
