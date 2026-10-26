@@ -426,6 +426,33 @@ function trailFull(a) {
     <p class="hedge">A possible match from clothing and build, camera layout and walking time. Confirm on the video.</p></div>`;
 }
 
+/* ---------- triage (advisory; console/ag_console/triage.py) ----------
+   A priority with reasons, from where, when and what the person does, never who. Outlined chips, so they
+   never read as the filled New / Acknowledged state tags. Label only: the queue keeps its order. */
+const TRI_MARK = { Routine: "▽", Review: "◆", Urgent: "▲" };
+const triChip = (t) => (t && t.priority
+  ? `<span class="tri ${t.priority}" title="Triage (advisory): where, when and what they do; never who">${TRI_MARK[t.priority]} ${t.priority}</span>` : "");
+function triSeen(s) {
+  if (!s) return "";
+  const what = s.person === "yes" ? "a person" : s.person === "no" ? "probably not a person" : "unclear whether this is a person";
+  return what + (s.person !== "no" && s.activity ? `, ${esc(s.activity)}` : "");
+}
+function triageBox(a) {
+  const t = a.triage;
+  if (!t) return "";
+  if (!t.priority) return `<div class="tri-box"><div class="k">Triage</div><p class="muted">${t.status === "error" ? esc(t.error)
+    : `<span class="thinking"><i></i><i></i><i></i></span> Assessing where, when and what is happening…`}</p></div>`;
+  return `<div class="tri-box ${t.priority}">
+    <div class="k">Triage ${triChip(t)}${t.status === "pending" ? `<span class="muted">looking again…</span>` : ""}</div>
+    ${t.reasons.length ? `<ul>${t.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : `<p class="muted">No reasons could be stated from the facts.</p>`}
+    ${t.check ? `<div class="check">Look for: ${esc(t.check)}</div>` : ""}
+    <div class="seen">Vision check: ${triSeen(t.seen)}</div>
+    <div class="verdict">${t.verdict ? `You ${t.verdict}d with this triage · ${fmtTime(t.verdict_at)}`
+      : `Is this triage right?<button class="btn ghost" data-verdict="agree" data-id="${a.alarm_id}">Agree</button><button class="btn ghost" data-verdict="disagree" data-id="${a.alarm_id}">Disagree</button>`}</div>
+    <p class="hedge">Advisory, from where, when and what the person does, never who they are. You decide: triage never acknowledges, clears or hides an alarm.</p>
+  </div>`;
+}
+
 /* ---------- alarm queue ---------- */
 const STATE_LABEL = { NEW: "New", ACKNOWLEDGED: "Acknowledged", CLEARED: "Cleared" };
 // alarm.people counts tracked people who entered a zone while the alarm was open, not distinct individuals:
@@ -437,11 +464,12 @@ function card(a) {
   c.dataset.id = a.alarm_id;
   c.innerHTML = `<div class="thumb" style="background-image:url('/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}')"></div>
     <div>
-      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span></div>
+      <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${triChip(a.triage)}</div>
       <div class="t">${esc(a.cam_name)}</div>
       <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.zones.join(", "))}</div>
       <div class="meta" title="${ENTRIES_TIP}">${a.occupied ? `<b>${a.inside} inside now</b>` : "Nobody inside now"} · ${entries(a.people)}</div>
       <div class="mono">Raised ${fmtTime(a.raised_at)}${a.state !== "CLEARED" ? " · open " + since(a.raised_at) : ""}</div>
+      ${a.triage?.reasons?.length ? `<div class="meta tri-why">${esc(a.triage.reasons[0])}</div>` : ""}
       ${trailLine(a)}
       <div class="acts">
         ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
@@ -548,11 +576,14 @@ function renderModal() {
     </div>
     ${rows([["Camera", `${a.cam_id.replace("cam", "Cam ")} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
       ["Raised", fmtTime(a.raised_at)], ["Inside the zone now", a.inside], [`<span title="${ENTRIES_TIP}">Zone entries since raised ⓘ</span>`, a.people]])}
+    ${triageBox(a)}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
     ${trailFull(a)}
     <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Clothing description: not available in this demo."} The system describes; it never identifies.</p>
     <div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
-    ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`]])}`;
+    ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`],
+      ...(a.triage?.priority ? [["Triage", `run ${a.triage.runs} · ${(a.triage.ms / 1000).toFixed(1)} s${a.triage.prior && a.triage.prior !== a.triage.priority ? ` · was ${a.triage.prior}` : ""}`],
+        ...(a.triage.notes || []).map((n) => ["Triage check", esc(n)])] : [])])}`;
   reopen();
 }
 
@@ -565,6 +596,12 @@ document.addEventListener("click", async (e) => {
     e.stopPropagation();
     b.disabled = true;
     await fetch(`/api/alarms/${b.dataset.id}/${b.dataset.act}`, { method: "POST" }).catch(() => {});
+    return;
+  }
+  const v = e.target.closest("[data-verdict]");
+  if (v) {
+    e.stopPropagation(); v.disabled = true;
+    await fetch(`/api/alarms/${v.dataset.id}/triage/${v.dataset.verdict}`, { method: "POST" }).catch(() => {});
     return;
   }
   const o = e.target.closest("[data-open]");

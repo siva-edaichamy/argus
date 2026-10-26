@@ -54,6 +54,7 @@ class Alarm:
     incident_id: str = ""        # shared by alarms the follower linked; defaults to the alarm's own id
     trail: list[dict] = field(default_factory=list)              # handoff steps, oldest first
     trail_crops: dict[str, bytes] = field(default_factory=dict)  # handoff_id -> the other camera's crop
+    triage: dict | None = None   # advisory priority from triage.py; never changes the alarm's state
 
     @property
     def occupied(self) -> bool:
@@ -68,6 +69,7 @@ class Alarm:
             "people": len(self.seen), "last_activity": self.last_activity.isoformat() if self.last_activity else None,
             "score": round(self.score, 2), "box_h_px": self.box_h_px, "has_crop": self.crop is not None,
             "audit": self.audit, "incident_id": self.incident_id or self.alarm_id, "trail": self.trail,
+            "triage": self.triage,
         }
 
 
@@ -214,6 +216,48 @@ class AlarmBook:
                 a.trail_crops.clear()
             else:
                 raise ValueError(f"cannot {action} an alarm in state {a.state}")
+            self._bump()
+            return a.view()
+
+    # ---------- triage (advisory; see triage.py) ----------
+    def triage_input(self, alarm_id: str) -> dict | None:
+        """A consistent copy of what triage may look at: where, when and how long, never who."""
+        with self._lock:
+            a = self._alarms.get(alarm_id)
+            if a is None:
+                return None
+            return {"alarm_id": a.alarm_id, "cam_id": a.cam_id, "cam_name": a.cam_name, "mode": a.mode,
+                    "state": a.state, "raised_at": a.raised_at, "zones": dict(a.zones),
+                    "inside_since": list(a.inside.values()), "entries": len(a.seen),
+                    "trail": [dict(s) for s in a.trail], "crop": a.crop, "triage": dict(a.triage or {})}
+
+    def set_triage(self, alarm_id: str, t: dict, emit: bool = True) -> None:
+        with self._lock:
+            a = self._alarms.get(alarm_id)
+            if a is None:
+                return
+            a.triage = t
+            if emit and t.get("status") == "done":
+                note = f"{t['priority']}" + (f" (was {t['prior']})" if t.get("prior") and t["prior"] != t["priority"] else "")
+                a.audit.append({"at": t["at"], "action": "TRIAGED", "by": "argus-triage", "note": note})
+                self._emit("triaged", a, "argus-triage")
+            self._bump()
+
+    def triage_verdict(self, alarm_id: str, verdict: str, by: str) -> dict:
+        """The officer agrees or disagrees with the triage: the record that measures it."""
+        if verdict not in ("agree", "disagree"):
+            raise ValueError(f"unknown verdict {verdict}")
+        with self._lock:
+            a = self._alarms.get(alarm_id)
+            if a is None:
+                raise KeyError(alarm_id)
+            if not a.triage or a.triage.get("status") != "done":
+                raise ValueError("no triage to judge yet")
+            now = datetime.now(UTC).isoformat()
+            a.triage = {**a.triage, "verdict": verdict, "verdict_by": by, "verdict_at": now}
+            a.audit.append({"at": now, "action": "TRIAGE " + verdict.upper() + "D", "by": by,
+                            "note": a.triage["priority"]})
+            self._emit("triage_verdict", a, by)
             self._bump()
             return a.view()
 

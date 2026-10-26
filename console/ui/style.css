@@ -317,6 +317,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .side { overflow-y: auto; max-height: calc(92vh - 36px); }
 /* following across cameras */
 .card .trail { font-size: 12.5px; }
+/* triage: outlined, so it never reads as the filled state tag beside it */
+.tri { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; padding: 1px 7px;
+  border-radius: 999px; text-transform: uppercase; border: 1.5px solid currentColor; background: transparent; white-space: nowrap; }
+.tri.Urgent { color: var(--crit); } .tri.Review { color: var(--warn); } .tri.Routine { color: var(--seen); }
+.card .tri-why { font-size: 12.5px; font-style: italic; }
+.tri-box { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--glass-sep); border-left: 3px solid var(--ink-3); border-radius: 10px; font-size: 13.5px; }
+.tri-box.Urgent { border-left-color: var(--crit); } .tri-box.Review { border-left-color: var(--warn); } .tri-box.Routine { border-left-color: var(--seen); }
+.tri-box .k { display: flex; align-items: center; gap: 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--on-ground-2); }
+.tri-box .k .muted { text-transform: none; letter-spacing: 0; }
+.tri-box ul { margin: 8px 0 0; padding-left: 18px; } .tri-box li { margin: 3px 0; line-height: 1.35; }
+.tri-box p { margin: 8px 0 0; }
+.tri-box .check { margin-top: 8px; font-weight: 600; }
+.tri-box .seen { margin-top: 6px; font-size: 12.5px; color: var(--on-ground-2); }
+.tri-box .verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; }
 .card .meta b { color: var(--crit); font-weight: 700; }
 .trail-box { margin: 10px 0; padding: 10px; border: 1px solid var(--glass-sep); border-radius: 10px; font-size: 13.5px; }
 .trail-box .k { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--on-ground-2); margin-bottom: 8px; }

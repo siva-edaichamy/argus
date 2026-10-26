@@ -180,6 +180,20 @@ The zone editor is the source of truth:
 
 **Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor; a handoff is recorded as `followed`. An alarm carries an `incident_id` (its own id unless a handoff linked it) and a trail of handoff steps, with the other camera's crop until the alarm is cleared.
 
+**Triage** (`triage.py`, user decision 2026-10-26). An advisory priority, **Routine / Review / Urgent**, on each alarm. It is never a "threat" verdict and judges the situation, never the person.
+- Off the alarm path, one alarm at a time. It runs 8 s after the alarm is raised, 2 s after a handoff touches it, and once more 45 s later if someone is still inside; at most 3 runs.
+- Each run has three steps:
+  1. **Look:** Gemma 4 vision gets the crop and the current frame and says whether it is a person and what they are doing (movement only).
+  2. **Decide:** the code computes the facts and the priority with `rubric()`.
+     - Urgent: still inside an after-hours zone or past a tripwire after 30 s, or possibly followed into an after-hours zone.
+     - Review: tripwire, after-hours zone, or a stay of 30 s or more.
+     - Routine: otherwise, or the vision check sees no person.
+  3. **Explain:** the model writes 2-3 reasons and a "look for", from the rubric's facts only. The code drops any reason with a number not in the facts, or a field name.
+- **The model never picks the priority.** In testing it under-rated an after-hours stay, and over-rated a busy 24/7 forecourt by reading foot traffic as repeat visits. Zone-entry counts and the alarm's open time are kept from it for the same reason.
+- Inputs and outputs exclude face, age, gender, ethnicity, clothing and carried objects.
+- The label only: the queue keeps its order. Triage never acknowledges, clears or hides an alarm.
+- The security officer can **Agree / Disagree**. Runs and verdicts are alarm actions (`triaged`, `triage_verdict`) on `ag.alarm-events`, so they land in `alarm_audit` with the facts used. `ag_gold.triage_run`, `triage_verdict` and `triage_agreement` measure it. Triage precision is `MEASURE` until enough alarms are judged.
+
 **Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
 - **Live**, three panes:
   - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over any pane pauses it. With someone in a zone the centre splits: a *lane* below the large view holds the other cameras with someone in a zone, drifting slowly left to right. The camera whose right edge reaches the lane's end moves up into the large view for 30 s, then rejoins the lane on the left; it never drifts out of sight (an empty slot is kept at the right end). Sizes never change with how many cameras are busy (the user asked for this, 2026-10-26). A camera stays in the rotation until 8 s after its zone clears. An alarm never waits on an animation: the first busy camera goes straight to the large view;
@@ -231,6 +245,7 @@ Keep engineering numbers (fps, detector ms, latency, confidence, pixel heights) 
 | Find people | RF-DETR Medium (ONNX, preprocessing in the graph), Triton, TensorRT FP16, 2 copies | Roboflow, US / Apache-2.0 | live |
 | Ask | Gemma 4 26B | Google, US / Gemma terms (flagged) | live |
 | Follow across cameras | **OSNet-AIN x1.0 (MSMT17)**, chosen by the bake-off; preprocessing and L2 in the graph, Triton `osnet_ain` (CUDA, no TensorRT) | QMUL, UK / MIT code, research-only weights (flagged) | live on cam6 ↔ cam7 |
+| Alarm triage (vision check, reasons) | Gemma 4 26B vision; the priority itself is a code rubric | Google, US / Gemma terms (flagged) | live |
 | Describe clothing | Gemma 4 26B vision, via the GenAI proxy | Google, US | planned |
 
 Rejected or excluded:
@@ -319,6 +334,7 @@ Other variables: `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=
 - devsink to Greenplum;
 - CPU prefilter;
 - following across cameras on cam6 ↔ cam7, with incidents, trails and the handoff record;
+- alarm triage (Routine / Review / Urgent) with Agree / Disagree, recorded for measurement;
 - load, re-ID and handoff evaluations.
 
 **Next:**

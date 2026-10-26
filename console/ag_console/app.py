@@ -31,6 +31,7 @@ from .db import pool
 from .zones import Invalid, ZoneStore
 from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer
 from .follow import Follower
+from .triage import Triage
 
 REPO = Path(__file__).resolve().parents[2]
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -39,8 +40,15 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 log = logging.getLogger(__name__)
 
 publisher: Publisher | None = None
-book = AlarmBook(on_change=lambda action, rec: publisher and publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec),
-                 on_close=lambda tracks: follower.forget(tracks))
+def _alarm_change(action: str, rec: dict) -> None:
+    if publisher:
+        publisher.publish(f"alarm.{rec['alarm']['cam_id']}", rec)
+    # triage looks a few seconds after the alarm (the stay has begun), and again when a handoff touches it
+    if action in ("raised", "followed") and triage.is_alive():
+        triage.request(rec["alarm"]["alarm_id"], 8.0 if action == "raised" else 2.0)
+
+
+book = AlarmBook(on_change=_alarm_change, on_close=lambda tracks: follower.forget(tracks))
 
 
 def _handoff(h) -> None:
@@ -104,6 +112,8 @@ async def lifespan(_: FastAPI):
         log.warning("no RabbitMQ configured: the queue will stay empty")
     threading.Thread(target=_expiry, name="expiry", daemon=True).start()
     briefing.start()
+    if agent.configured:
+        triage.start()
     if pool.configured:
         threading.Thread(target=_zones_boot, name="zones-boot", daemon=True).start()
     yield
@@ -189,6 +199,17 @@ def trail_crop(alarm_id: str, handoff_id: str) -> Response:
     return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.post("/api/alarms/{alarm_id}/triage/{verdict}")
+def triage_verdict(alarm_id: str, verdict: str) -> dict:
+    """The security officer agrees or disagrees with an alarm's triage (recorded in the audit trail)."""
+    try:
+        return book.triage_verdict(alarm_id, verdict, ACTOR)
+    except KeyError:
+        raise HTTPException(404, "no such alarm")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
 @app.post("/api/alarms/{alarm_id}/{action}")
 def act(alarm_id: str, action: str) -> dict:
     if action not in ("ack", "clear"):
@@ -212,6 +233,25 @@ def _live() -> dict:
 
 agent = Agent(_live)
 briefing = Briefing(agent, lambda: cams.cams)
+
+
+def _zone_config() -> dict:
+    try:
+        return zone_store.config() if pool.configured else {}
+    except Exception as e:  # Greenplum away: triage says less, it doesn't stop
+        log.warning("triage: no zone config: %s", e)
+        return {}
+
+
+def _frame(cam: str) -> bytes | None:
+    try:
+        with urllib.request.urlopen(f"{VISION_URL}/cams/{cam}/snapshot.jpg", timeout=3) as r:
+            return r.read()
+    except OSError:
+        return None
+
+
+triage = Triage(lambda: agent.cfg, book, _zone_config, _frame)
 
 
 def _gp():

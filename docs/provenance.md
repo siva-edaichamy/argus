@@ -10,7 +10,7 @@ Status `verify` = the exact checkpoint's licence still has to be read before we 
 | RF-DETR (Roboflow) | person detection | US | Apache-2.0 | Triton, A100 | verify the checkpoint |
 | NVIDIA TAO PeopleNet | detection fallback (IR) | US | NVIDIA model licence (non-OSI) | Triton, A100 | fallback, legal review |
 | **OSNet-AIN x1.0, MSMT17** (torchreid, QMUL) | following a person across cameras (appearance fingerprint, never identity) | UK | MIT code; weights trained on MSMT17 (**research-only dataset**) | Triton (`osnet_ain`), A100 | **in use** (chosen by the bake-off); weights flagged for legal review |
-| Gemma 4 26B (Google) | person description | US | Gemma Terms of Use (non-OSI) | Ollama via the Tanzu GenAI proxy | legal review |
+| Gemma 4 26B (Google) | Ask, shift briefing, alarm triage (vision check of the crop + wording the reasons); person description planned | US | Gemma Terms of Use (non-OSI) | Ollama via the Tanzu GenAI proxy | legal review |
 | Gemma 3 12B (Google) | description fallback | US | Gemma Terms of Use (non-OSI) | Ollama | legal review |
 | Llama 3.2 Vision 11B (Meta) | description fallback | US | Llama 3.2 Community Licence (non-OSI) | Ollama | legal review |
 | **Excluded:** Qwen, InternVL, YOLOX/Megvii, Ultralytics YOLO | — | PRC / AGPL | — | — | never |
