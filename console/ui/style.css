@@ -239,7 +239,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .count.crit { background: var(--crit-bg); color: var(--crit); }
 .count.warn { background: var(--warn-bg); color: var(--warn); }
 .count.crit.hot { background: var(--crit); color: #fff; }
-.queue-list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.queue-list { flex: 1; min-height: 30%; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
 .empty { margin: auto; text-align: center; color: var(--on-ground-2); font-size: 14px; padding: 30px 10px; }
 
 .card { display: grid; grid-template-columns: 76px 1fr; gap: 11px; padding: 10px; border-radius: 12px;
@@ -264,6 +264,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .btn:hover { filter: brightness(1.08); }
 .btn.primary { background: var(--crit); border-color: var(--crit); color: #fff; }
 .btn.warn { background: var(--warn); border-color: var(--warn); color: #fff; }
+.routine { border-top: 1px solid var(--glass-sep); padding: 8px 10px; max-height: 30%; overflow: hidden auto; }
+.routine summary { cursor: pointer; font-size: 13px; color: var(--on-ground-2); letter-spacing: .06em; text-transform: uppercase; padding: 4px 6px; }
+.routine .routine-new { margin-left: 8px; color: var(--warn); text-transform: none; letter-spacing: 0; }
+.routine #routine { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 .history { border-top: 1px solid var(--glass-sep); padding: 8px 10px; max-height: 32%; overflow-y: auto; }
 .history summary { cursor: pointer; font-size: 13px; color: var(--on-ground-2); letter-spacing: .06em; text-transform: uppercase; padding: 4px 6px; }
 .history #history { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
@@ -648,8 +652,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .queue { order: 1; }
   .center { order: 2; }
   .strip { order: 3; }
-  .queue-list { overflow: visible; }
-  .history { max-height: none; }
+  .queue-list { overflow: visible; min-height: 0; }
+  .history, .routine { max-height: none; }
   .empty { padding: 16px 10px; }
 
   .wall { flex: none; height: calc((100vw - 24px) * 540 / 704); }

@@ -191,14 +191,15 @@ The zone editor is the source of truth:
   3. **Explain:** the model writes 2-3 reasons and a "look for", from the rubric's facts only. The code drops any reason with a number not in the facts, or a field name.
 - **The model never picks the priority.** In testing it under-rated an after-hours stay, and over-rated a busy 24/7 forecourt by reading foot traffic as repeat visits. Zone-entry counts and the alarm's open time are kept from it for the same reason.
 - Inputs and outputs exclude face, age, gender, ethnicity, clothing and carried objects.
-- The label only: the queue keeps its order. Triage never acknowledges, clears or hides an alarm.
+- **It orders the queue** (user decision 2026-10-26): Urgent, then Review, then not yet triaged, lead the Alarms pane. A finished Routine folds into a *Routine · N* group below (one click; it remembers being open). An alarm not yet triaged, or whose triage failed, stays upfront: triage lowers an alarm only once it has looked. A Routine alarm raised on a later look moves back up with a pop-up. The header counts and the open-alarm pill count the upfront queue, Routine apart.
+- Triage never acknowledges, clears or hides an alarm; Routine alarms still need acknowledging and clearing.
 - The security officer can **Agree / Disagree**. Runs and verdicts are alarm actions (`triaged`, `triage_verdict`) on `ag.alarm-events`, so they land in `alarm_audit` with the facts used. `ag_gold.triage_run`, `triage_verdict` and `triage_agreement` measure it. Triage precision is `MEASURE` until enough alarms are judged.
 
 **Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
 - **Live**, three panes:
   - middle: one large camera. When quiet it is the *patrol*: every 12 s the left column slides up one place and its top camera takes the centre, so every view gets a turn in case detection misses something (the user wants this). The mouse over any pane pauses it. With someone in a zone the centre splits: a *lane* below the large view holds the other cameras with someone in a zone, drifting slowly left to right. The camera whose right edge reaches the lane's end moves up into the large view for 30 s, then rejoins the lane on the left; it never drifts out of sight (an empty slot is kept at the right end). Sizes never change with how many cameras are busy (the user asked for this, 2026-10-26). A camera stays in the rotation until 8 s after its zone clears. An alarm never waits on an animation: the first busy camera goes straight to the large view;
   - left: the other cameras (*Up next*), still sliding during an alarm;
-  - right: the alarm queue first, then the shift briefing;
+  - right: the alarm queue first (Routine folded below it, see Triage), then the shift briefing;
   - an *All cameras* button swaps the patrol for a grid of every camera; the alarm queue stays.
 - **Activity**: site summary with drill-down per camera.
 - **Zones**: the editor; a *schedule & sensitivity* (stored as a policy) can be applied to many cameras.

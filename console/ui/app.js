@@ -366,9 +366,12 @@ function renderWall() {
   p.className = "posture" + (occ ? " alarm" : "");
   $(".posture-text", p).textContent = occ ? `Zone occupied · ${occ} camera${occ > 1 ? "s" : ""}` : "Zones clear";
   const op = $("#openpill");  // only seen off Live (CSS): there it is the one sign that alarms are waiting
+  // Routine alarms are counted apart, as in the Alarms pane, so the pill's urgency is the upfront queue's
+  const up = open.filter((a) => !isRoutine(a)), upNew = up.filter((a) => a.state === "NEW").length, low = open.length - up.length;
   op.hidden = !open.length;
-  op.className = "openpill" + (nnew ? " new" : "");
-  op.textContent = `${open.length} open alarm${open.length > 1 ? "s" : ""}${nnew ? ` · ${nnew} to acknowledge` : ""}`;
+  op.className = "openpill" + (upNew ? " new" : "");
+  op.textContent = (up.length ? `${up.length} open alarm${up.length > 1 ? "s" : ""}${upNew ? ` · ${upNew} to acknowledge` : ""}` : "")
+    + (low ? `${up.length ? " · " : ""}${low} routine` : "");
 }
 
 /* ---------- following across cameras ---------- */
@@ -499,26 +502,48 @@ function syncList(el, items, emptyText) {
   if (items.length && empty) empty.remove();
 }
 
+// Triage sorts the queue (user decision 2026-10-26): Urgent and Review lead; a finished Routine folds one level
+// down. Anything not yet triaged, or whose triage failed, stays upfront: triage can only lower an alarm once it
+// has looked, never by being slow.
+const isRoutine = (a) => a.triage?.priority === "Routine";
+const TRI_RANK = { Urgent: 0, Review: 1 };
+const triRank = (a) => TRI_RANK[a.triage?.priority] ?? 2;
+const byUrgency = (x, y) => triRank(x) - triRank(y) || (y.state === "NEW") - (x.state === "NEW")
+  || y.occupied - x.occupied || new Date(y.raised_at) - new Date(x.raised_at);
+$("#routine-box").open = store.get("ag-routine", "0") === "1";  // the officer's choice to keep Routine open stays
+$("#routine-box").addEventListener("toggle", (e) => store.set("ag-routine", e.target.open ? "1" : "0"));
+const lastPrio = new Map();  // alarm_id -> priority last rendered, to notice a Routine alarm raised to Review or Urgent
+
 function renderQueue() {
-  const open = S.alarms.filter((a) => a.state !== "CLEARED")
-    .sort((x, y) => (x.state === "NEW") - (y.state === "NEW") || x.occupied - y.occupied || new Date(x.raised_at) - new Date(y.raised_at)).reverse();
+  const open = S.alarms.filter((a) => a.state !== "CLEARED");
+  const up = open.filter((a) => !isRoutine(a)).sort(byUrgency), low = open.filter(isRoutine).sort(byUrgency);
   const done = S.alarms.filter((a) => a.state === "CLEARED");
-  syncList($("#queue"), open, "No open alarms.<br>Zones are armed on all cameras.");
+  syncList($("#queue"), up, low.length ? `No alarms need review.<br>${low.length} routine below.` : "No open alarms.<br>Zones are armed on all cameras.");
+  syncList($("#routine"), low);
   syncList($("#history"), done);
-  const n = open.filter((a) => a.state === "NEW").length;
+  const lowNew = low.filter((a) => a.state === "NEW").length;
+  $("#routine-box").hidden = !low.length;
+  $("#count-routine").textContent = low.length;
+  $("#routine-new").textContent = lowNew ? `· ${lowNew} new` : "";
+  const n = up.filter((a) => a.state === "NEW").length;
   $("#count-new").textContent = n; $("#count-new").classList.toggle("hot", n > 0);
-  $("#count-ack").textContent = open.length - n;
+  $("#count-ack").textContent = up.length - n;
   $("#count-clear").textContent = done.length;
+  for (const a of open) {
+    const p = a.triage?.priority;
+    if (lastPrio.get(a.alarm_id) === "Routine" && TRI_RANK[p] !== undefined) toast(a, `Raised to ${p}`);
+    if (p) lastPrio.set(a.alarm_id, p);
+  }
 }
 
 /* ---------- popup ---------- */
-function toast(a) {
+function toast(a, why) {
   const t = h("div", "toast");
   const ms = 10000;
   t.innerHTML = `<img src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="">
     <div>
       <div class="k"><span class="pulse"></span>Alarm · ${esc(a.cam_id.replace("cam", "Cam "))}${a.mode === "ir" ? " · thermal" : ""}</div>
-      <div class="h">Person in protected zone</div>
+      <div class="h">${why ? `${triChip(a.triage)} ${esc(why)}` : "Person in protected zone"}</div>
       <div class="d">${esc(a.cam_name)} — ${esc(a.zones.join(", "))}</div>
       <div class="m">Raised ${fmtTime(a.raised_at)}</div>
       <div class="acts">
