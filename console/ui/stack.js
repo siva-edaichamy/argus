@@ -18,6 +18,7 @@ const ICON = {
   chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
   user: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6 7.5-6s6.7 2 7.5 6"/>',
+  tri: '<path d="M12 3l9 16H3z"/><path d="M12 9v4.5M12 16.2v.3"/>',
 };
 
 const W = 1360, H = 900, NH = 104;
@@ -37,12 +38,13 @@ const NODES = {
   eye: [452, 430, 160, "hot", "eye", "Motion Analyzer", "Finds people in frames", "RF-DETR via Triton"],
   zone: [642, 430, 160, "hot", "zone", "Follow & Check Zones", "Tracks people in zones", "Lines · areas · hours"],
   bell: [610, 222, 200, "hot", "bell", "Argus Console", "Alarms, wall, dashboard, Ask", "Separate web app"],
+  tri: [330, 214, 200, "ai", "tri", "Triage agent", "Routine · Review · Urgent", "Code rule · model words"],
   bus: [868, 430, 170, "hot", "bus", "Tanzu RabbitMQ", "Event bus, kept for replay", "Streams · never video"],
   gem: [1080, 225, 235, "", "bolt", "GemFire", "Open alarms, live tracks, fingerprints", "In-memory hot state"],
   scdf: [1080, 430, 235, "", "flow", "Data Flow", "Streams events into the warehouse", "Spring Cloud Data Flow"],
   db: [1080, 556, 235, "", "db", "Greenplum", "Every event and decision, analysed", "Analysis in-database"],
   lake: [1080, 682, 235, "", "lake", "Tanzu Data Lake", "Long-term archive", "Read through Greenplum"],
-  llm: [255, 664, 170, "ai", "chat", "Language model", "Answers the Ask assistant", "Gemma 4 26B · Google"],
+  llm: [255, 664, 170, "ai", "chat", "Language model", "Ask, briefing, triage", "Gemma 4 26B · Google"],
   det: [447, 664, 170, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On Triton"],
 };
 // Arrows: [wire id, kind, both ways, points, label lines, label x, y, anchor]
@@ -59,7 +61,9 @@ const EDGES = [
   ["lake", "flow", false, [[1197, 660], [1197, 682]], [], 0, 0, ""],
   ["q", "flow", true, [[810, 304], [1052, 304], [1052, 608], [1080, 608]], ["Dashboard · Ask queries"], 878, 296, "middle"],
   ["det", "infer", true, [[532, 534], [532, 664]], ["Frames → people"], 541, 602, "start"],
-  ["llm", "infer", true, [[610, 316], [237, 316], [237, 716], [255, 716]], ["Ask: questions → answers"], 424, 308, "middle"],
+  ["llm", "infer", true, [[650, 326], [650, 342], [237, 342], [237, 716], [255, 716]], ["Ask · briefing · triage: crop + facts → words"], 444, 360, "middle"],
+  ["tri", "flow", true, [[610, 290], [530, 290]], ["Alarm", "priority"], 570, 266, "middle"],
+  ["trillm", "infer", false, [[350, 318], [350, 342]], [], 0, 0, ""],
 ];
 
 const METRIC = {
@@ -72,17 +76,31 @@ const METRIC = {
   db: () => `${num(ST.rows?.zone_events)} events stored`,
   det: () => `${avgDet()} ms per frame`,
   llm: () => `${ST.agent?.questions ?? 0} questions answered`,
+  tri: () => ST.triage?.on ? `${num(ST.rows?.triaged)} alarms triaged` : "off: no language model",
   gem: () => `${ST.follow?.held ?? 0} fingerprints · ${ST.follow?.links ?? 0} handoffs`,
 };
 
 const MODELS = [
   ["Find people in each frame", "RF-DETR Medium", "Roboflow · US", "Apache-2.0"],
   ["Answer questions (Ask)", "Gemma 4 26B", "Google · US", "Gemma terms*"],
+  ["Triage each alarm: check the crop, word the reasons", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
   ["Describe clothing on an alarm", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
   ["Follow a person across cameras", "OSNet-AIN", "QMUL · UK", "MIT code, research weights*"],
 ];
 
-const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, timer: null };
+const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, lastTriage: null, timer: null };
+
+// Triage, step by step (triage.py). The rule list mirrors rubric(); change both together.
+const TRIAGE_STEPS = [
+  ["Look", "The vision model gets the alarm's crop and the camera's picture now, and says whether it is a person and how they move. Nothing about who they are."],
+  ["Decide", "A fixed rule, written in code, sets the priority from where, when and how long. The model never picks it: in testing it misread busy foot traffic as repeat visits."],
+  ["Explain", "The model words two or three reasons and what to look for on the video, from the rule's facts only. Any reason quoting a number not in the facts is dropped."],
+];
+const TRIAGE_RULES = [
+  ["Urgent", "Still inside an after-hours zone, or past a tripwire, after 30 s; or possibly followed from another camera into an after-hours zone"],
+  ["Review", "Crossed a tripwire, entered an after-hours zone, or stayed 30 s or more"],
+  ["Routine", "A brief pass through a zone armed at all hours, or the vision check sees no person"],
+];
 
 function avgDet() {
   const d = S.cameras.filter((c) => c.state === "live" && c.detector).map((c) => c.det_ms);
@@ -125,6 +143,11 @@ function buildStack() {
     <div class="stk-head"><div><h1>How Argus works</h1>
       <p>From a camera frame to a security officer's alert in under a second, on VMware Cloud Foundation.</p></div></div>
     <div class="arch-wrap">${diagram()}</div>
+    <div class="panel tri-how"><h3>How an alarm is triaged <span class="legend">advisory, off the alarm path: the alarm is already on screen</span></h3>
+      <div class="tri-steps">${TRIAGE_STEPS.map(([k, t], i) => `<div><b><i>${i + 1}</i>${k}</b><p>${t}</p></div>`).join("")}</div>
+      <table class="tbl tri-rules">${TRIAGE_RULES.map(([p, r]) => `<tr><td>${triChip({ priority: p })}</td><td>${r}</td></tr>`).join("")}</table>
+      <div class="tri-foot"><span id="tri-measure"></span><button class="btn ghost" id="tri-log">See every decision and its reasons</button></div>
+      <p class="note">Up front in the Alarms pane: Urgent, then Review, then alarms not yet triaged; Routine folds below. The officer can agree or disagree with each one, and every look is in the audit trail.</p></div>
     <div class="stk-grid">
       <div class="panel"><h3>AI models</h3>
         <table class="tbl"><tr><th>Job</th><th>Model</th><th>Made by</th><th>Licence</th></tr>
@@ -134,11 +157,13 @@ function buildStack() {
       <div class="stk-side">
         <div class="panel"><h3>Guardrails</h3>
           <ul class="never"><li>Never recognises faces or identifies anyone</li><li>No watchlist or identity database</li>
-            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the security officer decides</li></ul></div>
+            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the security officer decides</li>
+            <li>Triage judges the situation, never the person, and never hides or clears an alarm</li></ul></div>
         <div class="panel"><h3>Live record <span class="legend">Greenplum</span></h3>
           <div class="rec" id="rec"></div></div>
       </div>
     </div>`;
+  $("#tri-log").onclick = () => { openCam(null, 60); setTimeout(() => document.querySelector(".trilog")?.scrollIntoView({ behavior: "smooth" }), 900); };
   window.addEventListener("resize", fitStack);
 }
 
@@ -153,7 +178,9 @@ function fitStack() {
 async function loadStack() {
   try {
     const d = await (await fetch("/api/stack")).json();
-    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow;
+    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow; ST.triage = d.triage;
+    if (ST.lastTriage != null && d.triage?.runs > ST.lastTriage) pulse(["bell", "tri", "llm"]);
+    ST.lastTriage = d.triage?.runs ?? null;
     const now = Date.now();
     ST.hist.push([now, d.events_seen]); ST.hist = ST.hist.filter(([t]) => now - t <= 60000);
     if (ST.hist.length > 1) {
@@ -185,8 +212,11 @@ function renderStackLive() {
   document.querySelector('.nd[data-step="eye"]')?.classList.toggle("busy", inViewNow() > 0);
   const r = ST.rows || {};
   $("#rec").innerHTML = [["zone_events", "zone events"], ["tracks", "people tracked"], ["alarms", "alarms"],
-    ["audit", "audit entries"], ["zones", "zones"], ["policies", "policies"]]
+    ["triaged", "alarms triaged"], ["audit", "audit entries"], ["zones", "zones"]]
     .map(([k, l]) => `<div><b>${num(r[k])}</b><span>${l}</span></div>`).join("");
+  // measured agreement only; precision is MEASURE until enough alarms are judged
+  $("#tri-measure").textContent = r.judged ? `Officer agreed with ${num(r.agreed)} of ${num(r.judged)} triages judged so far (too few to call it a precision yet).`
+    : "No triage judged by an officer yet: its precision is not yet measured.";
 }
 
 window.stackShow = () => {

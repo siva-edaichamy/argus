@@ -13,7 +13,13 @@ SELECT alarm_id,
        (detail->'triage'->>'runs')::int               AS run,
        detail->'triage'->'seen'->>'person'            AS vision_person,
        detail->'triage'->'reasons'                    AS reasons,
-       detail->'triage'->'facts'                      AS facts
+       detail->'triage'->'facts'                      AS facts,
+       -- appended (CREATE OR REPLACE VIEW only adds columns at the end): what the Activity view's triage log shows
+       detail->'triage'->>'rule'                      AS rule,
+       detail->'triage'->>'check'                     AS look_for,
+       detail->'triage'->'seen'->>'activity'          AS vision_activity,
+       detail->'triage'->>'model'                     AS model,
+       (detail->'triage'->>'ms')::int                 AS ms
 FROM ag_silver.alarm_audit
 WHERE action = 'triaged';
 

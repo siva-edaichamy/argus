@@ -275,21 +275,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .attrib { padding: 8px 14px 10px; font-size: 11px; color: var(--on-ground-2); border-top: 1px solid var(--glass-sep); line-height: 1.4; }
 
 /* ---------- toast ---------- */
-.toasts { position: fixed; top: 82px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 12px; z-index: 30; pointer-events: none; }
-.toast { pointer-events: auto; width: 560px; display: grid; grid-template-columns: 120px 1fr; gap: 16px; padding: 16px;
+/* bottom of the right column, over the briefing: never over a camera (user, 2026-10-26) */
+.toasts { position: fixed; right: 18px; bottom: 18px; width: 370px; display: flex; flex-direction: column-reverse; gap: 10px; z-index: 30; pointer-events: none; }
+.toast { pointer-events: auto; width: 100%; display: grid; grid-template-columns: 76px 1fr; gap: 12px; padding: 12px;
   border-radius: 16px; color: #fff; overflow: hidden; position: relative;
   background: linear-gradient(135deg, color-mix(in srgb, var(--crit) 96%, #000), color-mix(in srgb, var(--crit) 70%, #000));
   box-shadow: 0 0 0 1px rgba(255,255,255,.18), 0 20px 60px rgba(0,0,0,.55), 0 0 60px color-mix(in srgb, var(--crit) 60%, transparent);
   animation: drop .45s cubic-bezier(.2,1.4,.4,1); }
 .toast.out { animation: lift .35s ease forwards; }
-@keyframes drop { from { transform: translateY(-40px) scale(.94); opacity: 0; } }
-@keyframes lift { to { transform: translateY(-30px) scale(.96); opacity: 0; } }
-.toast img { width: 120px; height: 140px; object-fit: contain; background: #000; border-radius: 10px; border: 2px solid rgba(255,255,255,.6); }
-.toast .k { font-size: 12px; letter-spacing: .2em; text-transform: uppercase; opacity: .85; display: flex; align-items: center; gap: 8px; }
-.toast .h { font-size: 28px; font-weight: 700; letter-spacing: .02em; line-height: 1.1; margin: 4px 0 6px; }
-.toast .d { font-size: 15px; opacity: .95; }
+@keyframes drop { from { transform: translateY(30px) scale(.96); opacity: 0; } }
+@keyframes lift { to { transform: translateX(40px); opacity: 0; } }
+.toast img { width: 76px; height: 92px; object-fit: contain; background: #000; border-radius: 10px; border: 2px solid rgba(255,255,255,.6); }
+.toast .k { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; opacity: .85; display: flex; align-items: center; gap: 8px; }
+.toast .h { font-size: 18px; font-weight: 700; letter-spacing: .01em; line-height: 1.15; margin: 3px 0 4px; }
+.toast .d { font-size: 13px; opacity: .95; }
 .toast .m { font-family: var(--mono); font-size: 12.5px; opacity: .8; margin-top: 4px; }
-.toast .acts { display: flex; gap: 8px; margin-top: 12px; }
+.toast .acts { display: flex; gap: 8px; margin-top: 8px; }
 .toast .btn { background: rgba(255,255,255,.95); color: #6b1a14; border: 0; }
 .toast .btn.ghost { background: rgba(255,255,255,.16); color: #fff; }
 .toast .timer { position: absolute; left: 0; bottom: 0; height: 3px; background: rgba(255,255,255,.8); animation: timer linear forwards; }
@@ -351,7 +352,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .trail-box .linked .btn { margin: 0; }
 
 @media (max-width: 1500px) { .brand .sub { display: none; } .brand { min-width: 0; } .bar { gap: 14px; } }
-@media (max-width: 1200px) { .layout { grid-template-columns: 190px minmax(0, 1fr) 300px; } .layout.grid { grid-template-columns: minmax(0, 1fr) 300px; } .chip { display: none; } .brand .sub { display: none; } .brand { min-width: 0; } }
+@media (max-width: 1200px) { .toasts { width: 300px; } .layout { grid-template-columns: 190px minmax(0, 1fr) 300px; } .layout.grid { grid-template-columns: minmax(0, 1fr) 300px; } .chip { display: none; } .brand .sub { display: none; } .brand { min-width: 0; } }
 
 /* ---------- dashboard ---------- */
 .dash { position: absolute; top: 66px; left: 0; right: 0; bottom: 0; overflow-y: auto; padding: 18px 22px 40px; }
@@ -413,6 +414,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tbl td.m { font-family: var(--mono); font-size: 12.5px; }
 .pill { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; padding: 2px 7px; border-radius: 999px; text-transform: uppercase; }
 .pill.NEW { background: var(--crit); color: #fff; } .pill.ACKNOWLEDGED { background: var(--warn-bg); color: var(--warn); } .pill.CLEARED { background: var(--glass-2); color: var(--on-ground-2); }
+.trilog { margin-bottom: 14px; }
+.trilog-sum { font-size: 13px; color: var(--on-ground-2); margin: -4px 0 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.trilog details { border-top: 1px solid var(--glass-sep); }
+.trilog summary { display: grid; grid-template-columns: 56px minmax(150px, 210px) minmax(110px, 290px) 1fr 90px; gap: 12px; align-items: center;
+  padding: 9px 4px; cursor: pointer; list-style: none; font-size: 13px; }
+.trilog.cam summary { grid-template-columns: 56px minmax(110px, 290px) 1fr 90px; }
+.trilog summary::-webkit-details-marker { display: none; }
+.trilog summary:hover { background: color-mix(in srgb, var(--on-ground) 5%, transparent); }
+.trilog .path { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.trilog .why { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--on-ground-2); }
+.trilog details[open] .why { visibility: hidden; }
+.trilog .verdict { font-size: 12px; color: var(--on-ground-2); text-align: right; }
+.trilog .verdict.agree { color: var(--ok); }
+.trilog .verdict.disagree { color: var(--warn); }
+.trilog .body { padding: 2px 4px 14px 72px; font-size: 13px; display: grid; gap: 6px; line-height: 1.45; }
+.trilog .body .lbl { display: inline-block; min-width: 104px; color: var(--on-ground-2); font-size: 12px; }
+.trilog .reasons { display: flex; }
+.trilog .reasons ul { margin: 0; padding-left: 16px; }
+.trilog .tech { font-family: var(--mono); font-size: 12px; color: var(--on-ground-2); }
 .note { font-size: 12px; color: var(--on-ground-2); margin-top: 8px; line-height: 1.4; }
 .loading { padding: 50px; text-align: center; color: var(--on-ground-2); }
 
@@ -589,6 +609,16 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .arch .onsite svg { grid-row: span 2; width: 22px; height: 22px; fill: none; stroke: var(--ok); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .arch .onsite span { font-weight: 500; font-size: 12px; color: var(--on-ground-2); }
 
+.tri-how { margin-bottom: 14px; }
+.tri-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 12px; }
+.tri-steps > div { background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 10px; padding: 10px 12px; }
+.tri-steps b { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.tri-steps b i { font: 600 12px var(--mono); font-style: normal; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--dos-gold); color: var(--g2); }
+.tri-steps p { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--on-ground-2); }
+.tri-rules td:first-child { width: 110px; }
+.tri-foot { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 13px; }
+@media (max-width: 860px) { .tri-steps { grid-template-columns: 1fr; } }
 .stk-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
 .stk-side { display: flex; flex-direction: column; gap: 14px; }
 .never { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.7; } .never li::marker { color: var(--ok); content: "✓  "; }
@@ -635,6 +665,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
    One column, one page scroll (no panes scrolling inside panes). Order: alarms, then the selected feed,
    then the other cameras folded behind a toggle. The header wraps instead of running off-screen. */
 @media (max-width: 860px) {
+  .trilog summary, .trilog.cam summary { grid-template-columns: 48px 1fr auto; row-gap: 4px; }
+  .trilog summary > span:nth-child(2):not(.path) { grid-column: 2; } .trilog .path { grid-column: 2; }
+  .trilog .verdict { grid-row: 1; grid-column: 3; }
+  .trilog .why { grid-column: 1 / -1; white-space: normal; }
+  .trilog details[open] .why { display: none; }
+  .trilog .body { padding-left: 4px; } .trilog .reasons { display: block; }
   body { overflow-x: hidden; overflow-y: auto; }
   .bar { position: sticky; top: 0; z-index: 20; height: auto; flex-wrap: wrap; gap: 8px 10px; padding: 8px 12px; }
   .brand { order: 1; flex: 1; min-width: 0; gap: 9px; }
@@ -671,7 +707,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .strip.open .strip-view { display: block; }
   .reel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; transform: none !important; }
 
-  .toasts { top: 12px; left: 12px; right: 12px; transform: none; }
+  .toasts { top: 12px; left: 12px; right: 12px; bottom: auto; width: auto; flex-direction: column; }
   .toast { width: 100%; grid-template-columns: 72px 1fr; gap: 12px; padding: 12px; }
   .toast img { width: 72px; height: 90px; }
   .toast .h { font-size: 20px; }

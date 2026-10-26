@@ -193,6 +193,7 @@ The zone editor is the source of truth:
 - Inputs and outputs exclude face, age, gender, ethnicity, clothing and carried objects.
 - **It orders the queue** (user decision 2026-10-26): Urgent, then Review, then not yet triaged, lead the Alarms pane. A finished Routine folds into a *Routine · N* group below (one click; it remembers being open). An alarm not yet triaged, or whose triage failed, stays upfront: triage lowers an alarm only once it has looked. A Routine alarm raised on a later look moves back up with a pop-up. The header counts and the open-alarm pill count the upfront queue, Routine apart.
 - Triage never acknowledges, clears or hides an alarm; Routine alarms still need acknowledging and clearing.
+- **Every decision is reviewable** (user request 2026-10-26): Activity → *Triage decisions* lists one row per alarm, cleared ones included, read from `ag_gold.triage_run` (its latest look, the path of earlier priorities, the rule, the reasons, the look-for, the vision check and the officer's verdict), per site or per camera. How it works explains the three steps and the rules; `TRIAGE_RULES` in `stack.js` mirrors `rubric()`, so change both together.
 - The security officer can **Agree / Disagree**. Runs and verdicts are alarm actions (`triaged`, `triage_verdict`) on `ag.alarm-events`, so they land in `alarm_audit` with the facts used. `ag_gold.triage_run`, `triage_verdict` and `triage_agreement` measure it. Triage precision is `MEASURE` until enough alarms are judged.
 
 **Console views** (tabs Live · Activity · Zones · How it works; internally `console`, `dash`, `zones`, `stack`).
@@ -201,9 +202,10 @@ The zone editor is the source of truth:
   - left: the other cameras (*Up next*), still sliding during an alarm;
   - right: the alarm queue first (Routine folded below it, see Triage), then the shift briefing;
   - an *All cameras* button swaps the patrol for a grid of every camera; the alarm queue stays.
-- **Activity**: site summary with drill-down per camera.
+- **Activity**: site summary with drill-down per camera, each with the triage decisions log.
 - **Zones**: the editor; a *schedule & sensitivity* (stored as a policy) can be applied to many cameras.
-- **How it works** (the Stack view): box-and-arrow architecture with live numbers, the model table and Guardrails.
+- **How it works** (the Stack view): box-and-arrow architecture with live numbers (the triage agent is its own box), how an alarm is triaged, the model table and Guardrails.
+- **The new-alarm pop-up** is a compact card at the bottom of the right column, over the briefing: never over a camera (the user found the centred one blocked the large view, 2026-10-26). On narrow screens it is a banner at the top.
 
 - **Status words** (from tester feedback, 2026-10-26). Each badge says one thing: *Zone occupied* (red) means someone is inside a zone now; *Open alarm* (amber) means an alarm is not yet cleared; *No signal* is camera health; recorded counts carry their window ("recorded in the last 1 h"). The header shows occupied-now and open alarms as two separate pills; the open-alarm pill shows only off Live (the Alarms pane says it there) and opens the queue. Say "Zone occupied" once, in the header pill: the centre pane is titled *Watching* (versus *Patrol*), a lit tile's banner gives only the zone and how many are inside, lane tiles have no banner, and alarm cards carry no occupied tag (their red "N inside now" line says it). Avoid "intrusion": the system observes a person in a zone. An alarm's `people` is zone entries since it was raised (a restarted track counts again), so label it that way, never as "people". Hidden badges carry no text and are `aria-hidden`.
 - **Narrow screens** (≤ 860 px): one column and one page scroll, with no pane scrolling inside a pane. The order is alarms, then the selected feed, then the other cameras folded behind a toggle. The header wraps. Optional table columns hide (`.opt`) instead of scrolling sideways.

@@ -43,7 +43,9 @@ async function loadDash(quiet) {
     const r = await fetch(D.cam ? `/api/dash/camera/${D.cam}?minutes=${D.minutes}` : `/api/dash/summary?minutes=${D.minutes}`);
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     const d = await r.json();
+    const opened = [...document.querySelectorAll(".trilog details[open]")].map((x) => x.dataset.alarm);
     if (D.cam) renderCam(d); else renderSite(d);
+    for (const id of opened) { const x = document.querySelector(`.trilog details[data-alarm="${id}"]`); if (x) x.open = true; }
     $("#dash-updated").textContent = "Updated " + new Date().toLocaleTimeString([], { hour12: false });
   } catch (e) {
     if (!quiet) body.innerHTML = `<div class="loading">Couldn't load the dashboard: ${esc(e.message)}</div>`;
@@ -100,6 +102,40 @@ function seenNote(w) {
   return rec && new Date(rec) > new Date(w.since) ? `recorded since ${fmtHM(rec)}` : "";
 }
 
+/* ---------- triage log: the agent's decision and its reasons, per alarm, from the audit trail ---------- */
+const VERDICT_WORD = { agree: "Officer agreed", disagree: "Officer disagreed" };
+function triageLog(t, perCam) {
+  const n = t.by_priority, agreed = t.judged ? `officer agreed with ${t.agreed} of ${t.judged} judged` : "none judged by an officer yet";
+  const rows = t.alarms.map((x) => {
+    const path = x.path.map((p) => triChip({ priority: p })).join(`<span class="muted">→</span>`);
+    const live = S.alarms.some((a) => a.alarm_id === x.alarm_id);
+    const seen = x.vision_person === "yes" ? `sees a person${x.vision_activity ? `, ${esc(x.vision_activity)}` : ""}`
+      : x.vision_person === "no" ? "sees no person" : "unclear whether this is a person";
+    return `<details data-alarm="${esc(x.alarm_id)}"><summary>
+        <span class="m">${fmtHM(x.raised_at || x.triaged_at)}</span>
+        ${perCam ? "" : `<span><span class="cam-id">${x.cam_id.replace("cam", "CAM ")}</span> ${esc(x.cam_name || "")}</span>`}
+        <span class="path">${path}</span>
+        <span class="why">${esc((x.reasons || [])[0] || x.rule || "")}</span>
+        <span class="verdict ${x.verdict || ""}">${x.verdict ? (x.verdict === "agree" ? "✓ agreed" : "✗ disagreed") : ""}</span>
+      </summary><div class="body">
+        <div><span class="lbl">Zone</span>${esc((x.zones || []).join(", ") || "—")} · ${esc(STATE_LABEL[x.state] || x.state || "")}</div>
+        ${x.rule ? `<div><span class="lbl">Decided by</span>the rule: ${esc(x.rule)}</div>` : ""}
+        <div class="reasons"><span class="lbl">Reasons</span><ul>${(x.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>
+        ${x.look_for ? `<div><span class="lbl">Look for</span>${esc(x.look_for[0].toUpperCase() + x.look_for.slice(1))}</div>` : ""}
+        <div><span class="lbl">Vision check</span>${seen}</div>
+        <div><span class="lbl">Officer</span>${x.verdict ? `${VERDICT_WORD[x.verdict]} (${esc(x.judged_by || "")})` : "not judged"}</div>
+        <div class="tech"><span class="lbl">Technical</span>${x.runs} look${x.runs > 1 ? "s" : ""}, last ${fmtHM(x.triaged_at)} · ${esc(x.model || "")} · ${x.ms != null ? `${(x.ms / 1000).toFixed(1)} s` : "—"} · ${esc(x.alarm_id)}</div>
+        ${live ? `<div><button class="btn ghost" data-open="${esc(x.alarm_id)}">Open the alarm</button></div>` : ""}
+      </div></details>`;
+  }).join("");
+  return `<div class="panel trilog${perCam ? " cam" : ""}"><h3>Triage decisions <span class="legend">advisory · a fixed rule decides, the model words the reasons</span></h3>
+    <div class="trilog-sum">${t.total} alarm${t.total === 1 ? "" : "s"} triaged in the last ${windowLabel(D.minutes)}:
+      ${triChip({ priority: "Urgent" })} ${n.Urgent} ${triChip({ priority: "Review" })} ${n.Review} ${triChip({ priority: "Routine" })} ${n.Routine} · ${agreed}</div>
+    ${rows || `<div class="muted" style="font-size:13px">No alarms triaged in this window.</div>`}
+    ${t.total > t.alarms.length ? `<p class="note">Showing the latest ${t.alarms.length} of ${t.total}.</p>` : ""}
+    <p class="note">One row per alarm, as of its latest look; an arrow shows a priority that changed on a later look. Open a row for the full reasoning.</p></div>`;
+}
+
 /* ---------- site summary ---------- */
 function renderSite(d) {
   const s = d.summary, t = s.totals, w = s.window;
@@ -126,6 +162,7 @@ function renderSite(d) {
           <span class="n">${num(x.zone_entries)}</span></div>`; }).join("")}
       </div><p class="note">A zone entry is a person whose feet stay inside a protected zone for at least 1 s.</p></div>
     </div>
+    ${triageLog(d.triage, false)}
     <div class="camcards">
       ${cams.map((c) => { const x = per[c.cam] || {}; return `<div class="camcard" data-cam="${c.cam}">
         <div class="thumb"><img data-snap="${c.cam}" alt="">${zonesSvg(c)}<span class="state" data-state="${c.cam}">Live</span></div>
@@ -203,7 +240,8 @@ function renderCam(d) {
           <td class="m opt">${esc(e.track_id.split("-").pop())}</td><td class="m opt">${e.box_h_px} px</td><td class="m opt">${e.score.toFixed(2)}</td></tr>`).join("")
           || `<tr><td colspan="5" class="muted">No zone entries in this window.</td></tr>`}</table>
         <p class="note">Track numbers are anonymous and only meaningful within this camera.</p></div>
-    </div>`;
+    </div>
+    ${triageLog(d.triage, true)}`;
   const slot = $("#drill-tile-slot");
   if (keepTile && keepTile.dataset.cam === D.cam) slot.replaceWith(keepTile); // keep the live stream across refreshes
   else if (cam) { const t = makeTile(cam, true); t.id = "drill-tile"; slot.replaceWith(t); }

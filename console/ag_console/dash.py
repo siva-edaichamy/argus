@@ -105,7 +105,7 @@ def sparklines(minutes: int = 60) -> dict[str, list[dict]]:
 
 def site(minutes: int = 60) -> dict:
     futs = {"summary": _par.submit(summary, minutes), "timeline": _par.submit(timeline, minutes),
-            "sparklines": _par.submit(sparklines, minutes)}
+            "sparklines": _par.submit(sparklines, minutes), "triage": _par.submit(triage, minutes)}
     return {k: f.result() for k, f in futs.items()}
 
 
@@ -161,12 +161,39 @@ def entries(cam_id: str | None = None, minutes: int = 60, limit: int = 30) -> li
         ORDER BY observed_at DESC LIMIT :limit::int""", **p))
 
 
+def triage(minutes: int = 60, cam_id: str | None = None, limit: int = 50) -> dict:
+    """What the triage agent decided on each alarm and why, from the audit trail: cleared alarms included.
+    One row per alarm (its latest run), with the path of earlier priorities and the officer's verdict."""
+    p = {"minutes": minutes, **({"cam": cam_id} if cam_id else {})}
+    runs = _clean(pool.rows(f"""{REF}
+        SELECT t.alarm_id, t.triaged_at, t.cam_id, t.priority, t.run, t.vision_person, t.vision_activity,
+               t.reasons, t.rule, t.look_for, t.model, t.ms,
+               a.cam_name, a.zones, a.state, a.raised_at, v.verdict, v.judged_by
+        FROM ag_gold.triage_run t
+        LEFT JOIN ag_gold.alarm_response a USING (alarm_id)
+        LEFT JOIN ag_gold.triage_verdict v USING (alarm_id), r
+        WHERE t.triaged_at > {WIN} {_cam(cam_id).replace("cam_id", "t.cam_id")}
+        ORDER BY t.triaged_at""", **p))
+    by: dict[str, dict] = {}
+    for x in runs:  # oldest first, so the last run wins and the path reads in time order
+        path = by[x["alarm_id"]]["path"] if x["alarm_id"] in by else []
+        if not path or path[-1] != x["priority"]:
+            path.append(x["priority"])
+        by[x["alarm_id"]] = {**x, "path": path, "runs": x["run"]}
+    rows = sorted(by.values(), key=lambda x: x["raised_at"] or x["triaged_at"], reverse=True)
+    judged = [x for x in rows if x["verdict"]]
+    counts = {pr: sum(1 for x in rows if x["priority"] == pr) for pr in ("Urgent", "Review", "Routine")}
+    return {"alarms": rows[: min(int(limit), 200)], "total": len(rows), "by_priority": counts,
+            "judged": len(judged), "agreed": sum(1 for x in judged if x["verdict"] == "agree"), "window": window(minutes)}
+
+
 _par = ThreadPoolExecutor(max_workers=6, thread_name_prefix="dash")
 
 
 def camera(cam_id: str, minutes: int = 60) -> dict:
     jobs = {"summary": (summary, minutes, cam_id), "timeline": (timeline, minutes, cam_id),
             "zones": (zones, cam_id, minutes), "sizes": (sizes, cam_id, minutes),
-            "alarms": (alarms, minutes, cam_id, None, 15), "entries": (entries, cam_id, minutes, 25)}
+            "alarms": (alarms, minutes, cam_id, None, 15), "entries": (entries, cam_id, minutes, 25),
+            "triage": (triage, minutes, cam_id)}
     futs = {k: _par.submit(f, *a) for k, (f, *a) in jobs.items()}
     return {k: f.result() for k, f in futs.items()}
