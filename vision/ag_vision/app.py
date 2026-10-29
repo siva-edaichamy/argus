@@ -111,6 +111,14 @@ def snapshot(cam: str) -> Response:
     return Response(w.jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/cams/{cam}/crops/{track_id}.jpg")
+def enter_crop(cam: str, track_id: str) -> Response:
+    """The crop of a zone `enter` (the event carries only `crop: true`). 404 once it has expired."""
+    if (jpg := _worker(cam).enter_crop(track_id)) is None:
+        raise HTTPException(404, "no crop (expired or never taken)")
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/cams/{cam}/clip.mp4")
 def clip(cam: str, start: float, end: float) -> Response:
     """The camera's own video for [start, end] (epoch seconds), cut from the rolling buffer. Only the console

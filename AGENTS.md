@@ -94,7 +94,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 
 | Path | What it is |
 |---|---|
-| `vision/ag_vision/` | **ag-vision**: one worker thread per camera (on CF, one instance per camera via `CF_INSTANCE_INDEX`). HTTP on 8090: `/health`, `/cams`, `/cams/{cam}/snapshot.jpg`, `/cams/{cam}/mjpeg` |
+| `vision/ag_vision/` | **ag-vision**: one worker thread per camera (on CF, one instance per camera via `CF_INSTANCE_INDEX`). HTTP on 8090: `/health`, `/cams`, `/cams/{cam}/snapshot.jpg`, `/cams/{cam}/crops/{track_id}.jpg`, `/cams/{cam}/clip.mp4`, `/cams/{cam}/mjpeg` |
 | `vision/cameras.yaml` | Cameras, their sources and default zones |
 | `console/ag_console/` | **ag-console**: FastAPI on 8095. SSE `/api/stream`, alarms, `/api/dash/*`, `/api/ask`, `/api/zones` and `/api/policies`, `/api/stack`. `devsink.py` is the SCDF stand-in |
 | `console/ui/` | Vanilla JS, no build step. `app.js` (wall and alarms), `dash.js` (dashboard and Ask), `zones.js` (editor), `stack.js` (architecture). Fonts vendored |
@@ -172,11 +172,13 @@ The zone editor is the source of truth:
 
 | Stream queue (`x-queue-type: stream`, 7-day max age) | Routing key | Content |
 |---|---|---|
-| `ag.zone-events` | `zone.<cam>` | enter / exit, with zone, policy, box and crop |
+| `ag.zone-events` | `zone.<cam>` | enter / exit, with zone, policy and box. An enter says `crop: true`; the image stays in ag-vision (claim check, below) |
 | `ag.tracks` | `track.<cam>` | a summary per track when it ends |
 | `ag.alarm-events` | `alarm.#` | raised / updated / acknowledged / cleared |
 | `ag.config` | `config.#` | the zone config. ag-vision reads from offset `last` |
 | `ag.handoffs` | `handoff.<cam>` | one record per cross-camera link (no fingerprint, no crop), from the console |
+
+**Crops never ride a stream** (claim check, 2026-10-29): ag-vision keeps each enter's crop in memory for 10 minutes (`CROP_KEEP_S`, at most 300 per camera) at `/cams/{cam}/crops/{track_id}.jpg`. The console fetches it on its own thread when an alarm takes that person's view, and holds it with the alarm. Nothing stores it. Only the transient `ag.reid` queue still carries a crop.
 
 `ag.camera-health` is a classic queue with a TTL. `ag.reid` (`reid.<cam>`) is a classic, non-durable queue with transient messages, a 2-minute TTL and a 2,000-message cap. It carries the fingerprints, and the console consumes them as they arrive.
 

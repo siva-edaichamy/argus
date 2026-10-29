@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta, tzinfo
 
 import numpy as np
@@ -28,6 +29,8 @@ log = logging.getLogger(__name__)
 HEALTH_EVERY_S = 5.0
 CROP_PAD = 0.35      # context around the person for the VLM
 CROP_MIN_PX = 160    # upscale small crops so the VLM sees something (it can't verify a 41 px person)
+CROP_KEEP_S = 600    # enter crops wait here for the console (claim check); never stored, never on a stream
+CROP_KEEP_N = 300
 
 
 def crop_jpeg(rgb: np.ndarray, box: np.ndarray) -> bytes:
@@ -66,6 +69,8 @@ class CameraWorker(threading.Thread):
         self.det_ms: float = 0.0
         self.det_errors = 0
         self.best_crops: dict[str, bytes] = {}
+        self._enter_crops: OrderedDict[str, tuple[float, bytes]] = OrderedDict()  # track_id -> (at, jpeg)
+        self._enter_lock = threading.Lock()
         self._fps_window: list[float] = []
 
     @property
@@ -99,8 +104,26 @@ class CameraWorker(threading.Thread):
             "dwell_s": round(t.last_seen - t.first_seen, 2),
         }
         if kind == "enter" and rgb is not None:
-            ev["crop_jpeg_b64"] = base64.b64encode(self.best_crops.get(t.track_id) or crop_jpeg(rgb, t.box)).decode()
+            # Claim check: the image stays here and the event says it exists. Crops on the 7-day streams filled
+            # the broker (2026-10-29); the console fetches /cams/<cam>/crops/<track>.jpg when it raises the alarm.
+            self._keep_crop(t.track_id, self.best_crops.get(t.track_id) or crop_jpeg(rgb, t.box))
+            ev["crop"] = True
         return ev
+
+    def _keep_crop(self, track_id: str, jpeg: bytes) -> None:
+        now = time.monotonic()
+        with self._enter_lock:
+            self._enter_crops[track_id] = (now, jpeg)
+            self._enter_crops.move_to_end(track_id)
+            while self._enter_crops and (len(self._enter_crops) > CROP_KEEP_N
+                                         or now - next(iter(self._enter_crops.values()))[0] > CROP_KEEP_S):
+                self._enter_crops.popitem(last=False)
+
+    def enter_crop(self, track_id: str) -> bytes | None:
+        """The crop sent with a track's latest `enter`, while it is kept (CROP_KEEP_S)."""
+        with self._enter_lock:
+            hit = self._enter_crops.get(track_id)
+        return hit[1] if hit and time.monotonic() - hit[0] <= CROP_KEEP_S else None
 
     def _track_summary(self, t: Track) -> dict:
         """Published once when a track ends: who was seen (not who they are), for how long, how big."""

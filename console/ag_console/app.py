@@ -49,7 +49,17 @@ def _alarm_change(action: str, rec: dict) -> None:
         triage.request(rec["alarm"]["alarm_id"], 8.0 if action == "raised" else 2.0)
 
 
-book = AlarmBook(on_change=_alarm_change, on_close=lambda tracks: follower.forget(tracks))
+def _fetch_crop(cam: str, track: str) -> bytes | None:
+    """An enter's crop from the ag-vision serving the camera (claim check: the event carries only a flag)."""
+    try:
+        with urllib.request.urlopen(f"{cams.url_for(cam)}/cams/{cam}/crops/{track}.jpg", timeout=3) as r:
+            return r.read()
+    except OSError as e:
+        log.info("crop %s/%s: %s", cam, track, e)
+        return None
+
+
+book = AlarmBook(on_change=_alarm_change, on_close=lambda tracks: follower.forget(tracks), fetch_crop=_fetch_crop)
 
 
 def _handoff(h) -> None:

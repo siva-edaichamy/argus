@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import itertools
+import queue
 import threading
 import uuid
 from collections.abc import Callable
@@ -44,6 +45,7 @@ class Alarm:
     seen: set[str] = field(default_factory=set)
     last_activity: datetime | None = None
     crop: bytes | None = None    # first person's best crop (the VLM input)
+    crop_ref: tuple[str, str] | None = None  # (cam, track) whose crop ag-vision holds, not fetched yet
     score: float = 0.0
     box_h_px: float = 0.0
     first_track: str = ""
@@ -68,7 +70,7 @@ class Alarm:
             "latency_s": round((self.received_at - self.raised_at).total_seconds(), 2),
             "zones": list(self.zones.values()), "occupied": self.occupied, "inside": len(self.inside),
             "people": len(self.seen), "last_activity": self.last_activity.isoformat() if self.last_activity else None,
-            "score": round(self.score, 2), "box_h_px": self.box_h_px, "has_crop": self.crop is not None,
+            "score": round(self.score, 2), "box_h_px": self.box_h_px, "has_crop": self.crop is not None or self.crop_ref is not None,
             "audit": self.audit, "incident_id": self.incident_id or self.alarm_id, "trail": self.trail,
             "triage": self.triage, "clip": self.clip,
         }
@@ -76,9 +78,15 @@ class Alarm:
 
 class AlarmBook:
     def __init__(self, keep: int = 100, on_change: Callable[[str, dict], None] | None = None,
-                 on_close: Callable[[set[str]], None] | None = None):
+                 on_close: Callable[[set[str]], None] | None = None,
+                 fetch_crop: Callable[[str, str], bytes | None] | None = None):
         """on_change(action, record) fires for raised / updated / followed / acknowledged / cleared (for the
-        record); on_close(track_ids) fires when an alarm is cleared."""
+        record); on_close(track_ids) fires when an alarm is cleared. fetch_crop(cam, track) gets an enter's
+        crop from ag-vision (events carry only a flag); it runs on its own thread, never on the alarm path."""
+        self._fetch_crop = fetch_crop
+        self._crop_q: queue.Queue[str] = queue.Queue()
+        if fetch_crop:
+            threading.Thread(target=self._crops, name="alarm-crops", daemon=True).start()
         self._on_change = on_change or (lambda *_: None)
         self._on_close = on_close or (lambda _: None)
         self._links: dict[str, object] = {}  # to_track -> Handoff, for arrivals not yet in an alarm
@@ -123,8 +131,13 @@ class AlarmBook:
                 a.zones[ev["zone_id"]] = ev["zone_name"]
                 a.inside[track] = now
                 a.last_activity = now
-                if ev.get("crop_jpeg_b64") and (a.crop is None or ev["score"] > a.score):
-                    a.crop, a.score, a.box_h_px = base64.b64decode(ev["crop_jpeg_b64"]), ev["score"], ev["box_h_px"]
+                better = (a.crop is None and a.crop_ref is None) or ev["score"] > a.score
+                if ev.get("crop_jpeg_b64") and better:  # events from before crops stayed in ag-vision
+                    a.crop, a.crop_ref = base64.b64decode(ev["crop_jpeg_b64"]), None
+                    a.score, a.box_h_px = ev["score"], ev["box_h_px"]
+                elif ev.get("crop") and better:
+                    a.crop_ref, a.score, a.box_h_px = (cam, track), ev["score"], ev["box_h_px"]
+                    self._crop_q.put(a.alarm_id)
                 joined = track not in a.seen
                 a.seen.add(track)
                 if raised or joined:
@@ -223,6 +236,7 @@ class AlarmBook:
     # ---------- triage (advisory; see triage.py) ----------
     def triage_input(self, alarm_id: str) -> dict | None:
         """A consistent copy of what triage may look at: where, when and how long, never who."""
+        self.crop(alarm_id)  # the look needs the crop: fetch it if it hasn't arrived
         with self._lock:
             a = self._alarms.get(alarm_id)
             if a is None:
@@ -275,8 +289,26 @@ class AlarmBook:
             self._bump()
 
     def crop(self, alarm_id: str) -> bytes | None:
-        a = self._alarms.get(alarm_id)
-        return a.crop if a else None
+        """The alarm's best crop, fetched from ag-vision now if the background fetch hasn't got it yet."""
+        with self._lock:
+            a = self._alarms.get(alarm_id)
+            if a is None:
+                return None
+            if a.crop_ref is None or not self._fetch_crop:
+                return a.crop
+            ref = a.crop_ref
+        jpg = self._fetch_crop(*ref)
+        with self._lock:
+            if jpg and a.crop_ref == ref:  # a better view may have arrived meanwhile
+                a.crop, a.crop_ref = jpg, None
+                self._bump()
+            elif a.crop_ref == ref and a.crop is not None:
+                a.crop_ref = None  # expired at ag-vision: keep the earlier crop
+            return a.crop
+
+    def _crops(self) -> None:
+        while True:
+            self.crop(self._crop_q.get())
 
     def _trim(self) -> None:
         closed = [k for k, a in self._alarms.items() if a.state == "CLEARED"]
