@@ -13,7 +13,7 @@
 applications:
   - name: ag-cams
     memory: 1G
-    disk_quota: 3G  # the seven loops are about 1 GB, plus the droplet
+    disk_quota: 2G  # the seven loops are about 1 GB, plus the droplet; 2 GB is this foundation's limit
     instances: 1
     buildpacks: [python_buildpack]
     command: python cams.py

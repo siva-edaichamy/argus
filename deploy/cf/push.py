@@ -161,15 +161,17 @@ def main() -> int:
         if a.build_only:
             build(app)
             continue
-        steps = rounds() if app == "ag-cams" else [None]
-        for i, cams in enumerate(steps):
-            last = i == len(steps) - 1
-            run(cf, "push", app, "-f", str(MANIFEST), "-p", str(build(app, cams)), *([] if last else ["--no-start"]))
+        for cams in rounds() if app == "ag-cams" else [None]:
+            run(cf, "push", app, "-f", str(MANIFEST), "-p", str(build(app, cams)), "--no-start")
     if a.build_only:
         return 0
+    # Policies before any app starts: ag-vision's health check waits for its camera on ag-cams, and an app
+    # can't be named in a policy until it exists (the first push of 2026-10-29 timed out on exactly this).
     for src, dst, port in POLICIES:  # c2c on apps.internal; idempotent
         if src in apps or dst in apps:
             run(cf, "add-network-policy", src, dst, "--port", port, "--protocol", "tcp", check=False)
+    for app in apps:  # in APPS order: the cameras, then vision, then what reads it
+        run(cf, "restart", app)
     if a.triton:
         run(cf, "set-env", "ag-vision", "TRITON_URL", a.triton)
         run(cf, "restart", "ag-vision", "--strategy", "rolling")
