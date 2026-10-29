@@ -9,6 +9,7 @@ import queue
 import re
 import socket
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -125,6 +126,34 @@ class ReidConsumer(threading.Thread):
             except Exception as e:
                 log.warning("RabbitMQ (reid): %s; reconnecting", e)
             threading.Event().wait(3)
+
+
+def alarm_history(uri: str, idle_s: float = 1.5, limit_s: float = 30.0) -> list[dict]:
+    """Every alarm record still on the site's ag.alarm-events (7 days), oldest first: what a restarted console
+    rebuilds its open alarms from. Reads until the stream has been quiet for idle_s; never acks anything away."""
+    recs: list[dict] = []
+    conn = pika.BlockingConnection(pika.URLParameters(uri))
+    try:
+        ch = conn.channel()
+        declare(ch)
+        ch.basic_qos(prefetch_count=500)
+        state = {"last": time.monotonic()}
+
+        def on(c, m, _p, body: bytes) -> None:
+            c.basic_ack(m.delivery_tag)
+            state["last"] = time.monotonic()
+            try:
+                recs.append(json.loads(body))
+            except ValueError:
+                pass
+
+        ch.basic_consume("ag.alarm-events", on, arguments={"x-stream-offset": "first"})
+        start = time.monotonic()
+        while time.monotonic() - state["last"] < idle_s and time.monotonic() - start < limit_s:
+            conn.process_data_events(time_limit=0.2)
+    finally:
+        conn.close()
+    return recs
 
 
 def rabbit_uri() -> str | None:

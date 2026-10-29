@@ -30,7 +30,7 @@ from .alarms import AlarmBook
 from .clips import ClipKeeper
 from .db import pool
 from .zones import Invalid, ZoneStore
-from .feeds import CameraStatus, EventConsumer, HubLink, Publisher, ReidConsumer, rabbit_uri
+from .feeds import CameraStatus, EventConsumer, HubLink, Publisher, ReidConsumer, alarm_history, rabbit_uri
 from .follow import Follower
 from .triage import Triage
 
@@ -106,7 +106,13 @@ async def lifespan(_: FastAPI):
     global consumer, publisher
     cams.start()
     hublink.start()
+    restored: list[str] = []
     if uri := rabbit_uri():
+        try:  # before the consumer starts, so a new enter joins a restored open alarm
+            restored = book.restore(alarm_history(uri))
+            log.info("restored %d open alarms from ag.alarm-events", len(restored))
+        except Exception as e:
+            log.warning("could not restore alarms from ag.alarm-events: %s", e)
         publisher = Publisher(uri)
         publisher.start()
         consumer = EventConsumer(uri, book)
@@ -118,6 +124,9 @@ async def lifespan(_: FastAPI):
     briefing.start()
     if agent.configured:
         triage.start()
+        for a in book.snapshot()["alarms"]:  # a restored alarm not yet looked at still gets its look
+            if a["alarm_id"] in restored and (a["triage"] or {}).get("status") != "done":
+                triage.request(a["alarm_id"], 2.0)
     if pool.configured:
         threading.Thread(target=_zones_boot, name="zones-boot", daemon=True).start()
         clips.start()
@@ -348,6 +357,7 @@ def stack() -> dict:
             "agent": {"model": agent.cfg["model"], "questions": agent.asked, "tool_calls": agent.tool_calls},
             "follow": follower.view(),
             "triage": {"runs": triage.runs, "on": triage.is_alive()},
+            "hub": {k: hublink.status.get(k) for k in ("link", "backlog", "sent")} if hublink.configured else None,
             "clips": {"on": clips.on, "stored": clips.stored, "held": len(clips._held), "uploading": clips.uploading, "missed": clips.missed,
                       "failed": clips.errors, "last_error": clips.last_error},
             "egress": {"cloud_calls": 0, "bytes": 0}}

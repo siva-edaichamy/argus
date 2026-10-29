@@ -37,7 +37,7 @@ It is a Broadcom/Tanzu demo for a US Federal agency to highlight the art of the 
 6. **Ask.** The shift briefing already sits beside the alarms. Type in the header bar: "What happened at the loading dock in the last hour?" The answer comes from the recorded events.
 7. **The operations centre.** Every site on one page: link, cameras, open alarms, release. Alarms and metrics across sites; rings and bandwidth caps.
 8. **Cut the link.** *Cut link (demo)* on a site console. Alarms keep coming at the site; triage, Ask and Activity say they wait for the link; the hub shows the site out of contact. Restore it: the backlog drains, alarms first, nothing lost or doubled.
-9. **How it works.** The architecture on one page, with live numbers.
+9. **How it works.** The site and the data centre on one page, with live numbers, and what happens in each place. Cut the link again here: the WAN and triage paths turn amber and the uplink counts what waits.
 
 ## Non-negotiables
 
@@ -78,7 +78,7 @@ Cameras (RTSP) ─▶ ag-vision, per camera:                             ag-hub:
                     ─▶ person detection (Triton, RF-DETR)                  (SCDF in the target)
                     ─▶ Follow & Check Zones                          VCF Private AI Foundation with NVIDIA: the language model (Gemma 4):
                   ag-console: wall, alarms, following, zones,          triage, the shift briefing, Ask
-                    Activity, Ask, How it works                      GemFire (open alarms, live tracks)
+                    Activity, Ask, How it works                      GemFire (live view of every site)
                   RabbitMQ (streams, 7 days)                                       ▲
                   ag-uplink ── store-and-forward, alarms first ─── WAN ──▶ Tanzu RabbitMQ (ag.hub-events)
                             ◀── fleet settings (ag.fleet), pulled ──           │
@@ -131,7 +131,7 @@ Measured 2026-10-29 (site north, a 60 s outage with alarms raised during it): ev
 | Language model (Gemma 4 26B) | the shared Ollama host (`AG_LLM_BASE_URL`), standing in for Private AI Foundation; the GenAI `ai-models` binding `ag-vlm` on CF | live. In the demo the sites reach it directly; the link switch decides whether they may |
 | SCDF | — | `ag-hub-ingest` stands in at the hub (`devsink` for the standalone mode) |
 | Tanzu Data Lake (HDFS) | the Hadoop cluster `fusion_int` uses, reached only by Greenplum through the PXF server `hdfs` (HDFS user `fusion`) | alarm clips live. **Dev writes to `/tmp/argus-clips`** (`AG_CLIP_ROOT` in `.env`) until an HDFS admin creates `/argus-lake/clips` owned by `fusion`; then drop that line and rerun `db/apply.py` |
-| GemFire | — | not built: waits on the tile. Open alarms and the fingerprint gallery live in the site console's memory, the record in Greenplum |
+| GemFire | the foundation's GemFire (`p-cloudcache`, `dev-plan`): service `ag-gemfire`, created 2026-10-29, not yet bound to an app | hub only, not used yet: planned as ag-hub's live view of open alarms and site status, so it stops polling Greenplum. **Not at the sites** (decision, 2026-10-29): a site has one console process, so GemFire there would be a JVM cluster on every GPU box caching for a single reader. A site's open alarms live in its console's memory and are rebuilt from its own stream on restart; the fingerprint gallery stays in memory by design. Revisit for a site with several consoles or a standby |
 | Standalone mode on CF | `ag-cams`, `ag-vision` (one instance per camera), `ag-console` (`https://argus.apps.tpcf.vmwaretag.net`), `ag-devsink`: one site with no hub, pushed and **stopped**. `cf start` brings it back; never run it with the sites, or the record doubles | stopped |
 
 The foundation's API and apps are reachable from the workstation. **The foundation has no internet**: apps install from vendored wheels.
@@ -235,7 +235,7 @@ The zone editor is the source of truth:
 
 At the hub: `ag.hub` (topic) → `ag.hub-events` (stream, 14 days, capped at 4 GB and 100 MB segments in its declaration); `ag.fleet` (fanout) → `ag.fleet` (stream, 2 days, 64 MB). Both are declared by whichever of the uplink, ingest or hub connects first.
 
-**Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor; a handoff is recorded as `followed`. An alarm carries an `incident_id` (its own id unless a handoff linked it) and a trail of handoff steps, with the other camera's crop until the alarm is cleared.
+**Alarms** (`alarms.py`). One open alarm per camera; people who enter while it is open join it. States: NEW → ACKNOWLEDGED → CLEARED. Each change is published and recorded with the actor; a handoff is recorded as `followed`. **A restarted console rebuilds its alarms** from the site's own `ag.alarm-events` (from the first offset, before it starts consuming zone events): each alarm takes its latest record, the audit is rebuilt from the actions and gains a *RESTORED* line, open alarms not yet triaged are queued for triage, and a clip already stored is not cut again. Who is inside is not restored; the next enter lights the camera. It needs no hub. Measured 2026-10-29: 3,320 records in 2.7 s, every open alarm back with its state and priority. An alarm carries an `incident_id` (its own id unless a handoff linked it) and a trail of handoff steps, with the other camera's crop until the alarm is cleared.
 
 **Triage** (`triage.py`, user decision). An advisory priority, **Routine / Review / Urgent**, on each alarm. It is never a "threat" verdict and judges the situation, never the person. The language model is at the hub; the site console calls it while the link is up.
 - Off the alarm path, one alarm at a time. It runs 8 s after the alarm is raised, 2 s after a handoff touches it, and once more 45 s later if someone is still inside; at most 3 runs. With the link down it does not run (see *When a site's link is down*).
@@ -274,7 +274,7 @@ Tabs Live · Activity · Zones · How it works (internally `console`, `dash`, `z
   - an *All cameras* button swaps the patrol for a grid of every camera; the alarm queue stays.
 - **Activity**: site summary with drill-down per camera, each with the triage decisions log. Read from the hub's record.
 - **Zones**: the editor; a *schedule & sensitivity* (stored as a policy) can be applied to many cameras.
-- **How it works** (the Stack view): box-and-arrow architecture with live numbers (the triage agent is its own box), how an alarm is triaged, the model table and Guardrails.
+- **How it works** (the Stack view, `stack.js`): the target as two boxes, *Each site* (cameras, ag-vision, the site console, the site RabbitMQ, the uplink, the site GPU) and *Data centre* (the operations centre, GemFire, Tanzu RabbitMQ, the triage agent, the language model on Private AI Foundation, Data Flow, Greenplum, the data lake), with the WAN between them. Live numbers on each box, including the uplink's link and backlog and the events this site has sent (`/api/stack` `hub`). With the link down the uplink box and the paths over the WAN turn amber. The page explains the whole architecture without a presenter (user decision): select any box and the panel under the diagram says what it does, where it runs and what happens to it when the link drops (`ABOUT`); beside it, *An alarm, step by step*, each step marked site or data centre (`ALARM_STEPS`). Then *At each site*, *At the data centre*, *Between the site and the data centre* and *When a site's link drops* (`WHERE`, `LINK_DOWN`; keep them in step with *When a site's link is down*), how an alarm is triaged, the model table (with where each model runs), Guardrails, and a folded *In this demo* that names what stands in for the target today (`DEMO_TODAY`; keep it in step with *Dev deployment today*).
 - **The new-alarm pop-up** is a compact card at the bottom of the right column, over the briefing: never over a camera (the centred one blocked the large view). On narrow screens it is a banner at the top.
 - **Status words** (from tester feedback). Each badge says one thing: *Zone occupied* (red) means someone is inside a zone now; *Open alarm* (amber) means an alarm is not yet cleared; *No signal* is camera health; recorded counts carry their window ("recorded in the last 1 h"). The header shows occupied-now and open alarms as two separate pills; the open-alarm pill shows only off Live (the Alarms pane says it there) and opens the queue. Say "Zone occupied" once, in the header pill: the centre pane is titled *Watching* (versus *Patrol*), a lit tile's banner gives only the zone and how many are inside, lane tiles have no banner, and alarm cards carry no occupied tag (their red "N inside now" line says it). Avoid "intrusion": the system observes a person in a zone. An alarm's `people` is zone entries since it was raised (a restarted track counts again), so label it that way, never as "people". The hub-link chip is information, never an alarm colour. Hidden badges carry no text and are `aria-hidden`.
 - **Narrow screens** (≤ 860 px): one column and one page scroll, with no pane scrolling inside a pane. The order is alarms, then the selected feed, then the other cameras folded behind a toggle. The header wraps. Optional table columns hide (`.opt`) instead of scrolling sideways. The operations centre follows the same rules.
@@ -435,7 +435,8 @@ Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP
 - the operations centre on Tanzu Platform: fleet, alarms across sites, metrics, rings and bandwidth caps, change log; eight simulated sites;
 - seven cameras with RTSP support; detection, tracking and zones, with the editor and policies;
 - alarms with acknowledge / clear and audit;
-- Activity, Ask and How it works views; the shift briefing;
+- Activity, Ask and How it works views (How it works drawn as site and data centre); the shift briefing;
+- open alarms rebuilt from the site's own stream when a console restarts;
 - CPU prefilter;
 - following across cameras on cam6 ↔ cam7, with incidents, trails and the handoff record;
 - alarm triage (Routine / Review / Urgent) with Agree / Disagree, recorded for measurement;
@@ -444,20 +445,18 @@ Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP
 - load, re-ID, handoff and store-and-forward evaluations.
 
 **Next:**
-1. How it works (`stack.js`): redraw the target as sites and hub, with the uplink's live numbers.
-2. Store-and-forward: longer outages and bandwidth-capped drains, WAN bytes per camera-hour; replay an outage in the operations centre's link history.
-3. Following: hand-label crossings on cam6 ↔ cam7 to measure handoff precision and recall; let the security officer confirm or reject a possible match; the gallery in GemFire when the tile lands.
-4. The real camera on cam8 when it arrives.
-5. The VLM description card (Gemma vision at the hub, once per track), IR luminance hedging.
-6. FA/h and recall against MEVA ground truth, in Greenplum.
-7. SCDF processors to replace `ag-hub-ingest`; the language model on Private AI Foundation.
-8. Later, if wanted: a language model at the site so triage survives an outage.
+1. Store-and-forward: longer outages and bandwidth-capped drains, WAN bytes per camera-hour; replay an outage in the operations centre's link history.
+2. Following: hand-label crossings on cam6 ↔ cam7 to measure handoff precision and recall; let the security officer confirm or reject a possible match.
+3. The real camera on cam8 when it arrives.
+4. The VLM description card (Gemma vision at the hub, once per track), IR luminance hedging.
+5. FA/h and recall against MEVA ground truth, in Greenplum.
+6. SCDF processors to replace `ag-hub-ingest`; the language model on Private AI Foundation.
+7. Later, if wanted: a language model at the site so triage survives an outage.
 
 **Alarm clips, next:** the `/argus-lake/clips` directory (HDFS admin); retention (PXF cannot delete, so an HDFS job, plus compacting one-file-per-clip into larger files at scale); clips in the Activity triage log and the operations centre.
 
 **Waiting on the user:**
 - the A100 host;
-- the GemFire tile;
 - the demo date.
 
 ## Out of scope

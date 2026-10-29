@@ -649,6 +649,31 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .rec div { background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 10px; padding: 8px 10px; }
 .rec b { display: block; font: 500 18px var(--mono); } .rec span { font-size: 11px; color: var(--on-ground-2); }
 @media (max-width: 1300px) { .stk-grid { grid-template-columns: 1fr; } }
+/* hub and spoke: the WAN between a site and the data centre, and what happens where */
+.arch .wires .wan { fill: color-mix(in srgb, var(--on-ground-2) 6%, transparent); stroke: var(--glass-line); stroke-dasharray: 5 5; }
+.arch .wires .wan-l { font-weight: 700; letter-spacing: .14em; fill: var(--on-ground); }
+.arch .e.cut { stroke: var(--warn); stroke-dasharray: 3 6; }
+.arch .nd.cut { border-color: var(--warn); } .arch .nd.cut b { color: var(--warn); opacity: 1; }
+.where { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+.arch .nd { cursor: pointer; }
+.arch .nd.sel { outline: 2px solid var(--on-ground); outline-offset: 3px; }
+.arch .nd:focus-visible { outline: 2px dashed var(--on-ground); outline-offset: 3px; }
+.explain { display: grid; grid-template-columns: 1fr 1.2fr; gap: 14px; margin-bottom: 14px; }
+.about p { font-size: 14px; line-height: 1.55; margin: 0 0 10px; }
+.about .about-hint { color: var(--on-ground); }
+.about .about-down { border-left: 2px solid var(--warn); padding-left: 10px; color: var(--on-ground-2); }
+.steps { margin: 0; padding-left: 22px; font-size: 13.5px; line-height: 1.5; }
+.steps li + li { margin-top: 5px; }
+.steps .at { display: inline-block; min-width: 82px; margin-right: 8px; font: 600 11px var(--mono); color: var(--dos-gold); }
+.steps .at.dc { color: var(--seen); }
+.demo-today summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.demo-today .tbl { margin-top: 10px; }
+.demo-today td:first-child { width: 150px; vertical-align: top; }
+@media (max-width: 1100px) { .explain { grid-template-columns: 1fr; } }
+.where ul { margin: 0; padding-left: 18px; font-size: 13.5px; line-height: 1.55; }
+.where li + li { margin-top: 5px; }
+.where .tbl td { font-size: 13px; vertical-align: top; }
+@media (max-width: 1300px) { .where { grid-template-columns: 1fr; } }
 
 /* ---------- Ask bar (header) ---------- */
 .askbar { flex: 1 1 340px; min-width: 200px; max-width: 520px; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 14px;

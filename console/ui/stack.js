@@ -1,7 +1,7 @@
 // Stack view: the target architecture as a project manager would draw it, with live numbers on each box.
-// Cameras > Tanzu Platform apps > Tanzu RabbitMQ > Tanzu Data Intelligence, all on VCF, inference from
-// VCF Private AI Foundation. Drawn as the target deployment (no Live/Planned badges), on a fixed
-// 1360x900 canvas that is scaled to the window; arrows are SVG, boxes are HTML.
+// Hub and spoke: each site (one GPU box on VCF Edge) runs cameras to alarms on its own; the data centre (Tanzu
+// Platform on VCF) gathers, assesses and manages. Drawn as the target deployment (no Live/Planned badges), on
+// a fixed 1360x900 canvas that is scaled to the window; arrows are SVG, boxes are HTML.
 "use strict";
 
 const ICON = {
@@ -24,46 +24,53 @@ const ICON = {
 const W = 1360, H = 900, NH = 104;
 // Containers: [class, x, y, w, h, label, note]
 const BOXES = [
-  ["vcf", 205, 140, 1140, 745, "VCF Edge", ""],
-  ["tp", 228, 180, 612, 410, "Tanzu Platform", ""],
-  ["app", 246, 372, 576, 196, "Argus vision app", "one instance per camera"],
-  ["tdi", 1065, 180, 265, 690, "Tanzu Data Intelligence", ""],
-  ["paif", 228, 612, 612, 190, "VCF Private AI Foundation with NVIDIA", ""],
+  ["vcf", 170, 140, 690, 700, "Each site", "one GPU box · VCF Edge"],
+  ["app", 185, 372, 500, 196, "ag-vision", "one worker per camera"],
+  ["paif", 185, 600, 500, 200, "Site GPU", "NVIDIA · Triton"],
+  ["vcf", 940, 140, 405, 700, "Data centre", "the hub · Tanzu Platform on VCF"],
+  ["paif", 948, 648, 194, 180, "Private AI Foundation", ""],
 ];
 // Boxes: id -> [x, y, w, kind, icon, title, subtitle, tech]. kind: hot = on the alert path, ai = inference.
 const NODES = {
-  op: [610, 12, 200, "hot", "user", "Security officer", "Makes every decision", "Web browser · HTTPS"],
-  cam: [20, 430, 160, "hot", "cam", "Cameras", "Perimeter video", "Any RTSP camera"],
-  pre: [262, 430, 160, "hot", "pre", "Motion Detector", "Skips still frames", "CPU · no model"],
-  eye: [452, 430, 160, "hot", "eye", "Motion Analyzer", "Finds people in frames", "RF-DETR via Triton"],
-  zone: [642, 430, 160, "hot", "zone", "Follow & Check Zones", "Tracks people in zones", "Lines · areas · hours"],
-  bell: [610, 222, 200, "hot", "bell", "Argus Console", "Alarms, wall, dashboard, Ask", "Separate web app"],
-  tri: [330, 214, 200, "ai", "tri", "Triage agent", "Routine · Review · Urgent", "Code rule · model words"],
-  bus: [868, 430, 170, "hot", "bus", "Tanzu RabbitMQ", "Event bus, kept for replay", "Streams · never video"],
-  gem: [1080, 225, 235, "", "bolt", "GemFire", "Open alarms, live tracks, fingerprints", "In-memory hot state"],
-  scdf: [1080, 430, 235, "", "flow", "Data Flow", "Streams events into the warehouse", "Spring Cloud Data Flow"],
-  db: [1080, 556, 235, "", "db", "Greenplum", "Every event and decision, analysed", "Analysis in-database"],
-  lake: [1080, 682, 235, "", "lake", "Tanzu Data Lake", "Clips of alarms that need review", "Written through Greenplum (PXF)"],
-  llm: [255, 664, 170, "ai", "chat", "Language model", "Ask, briefing, triage", "Gemma 4 26B · Google"],
-  det: [447, 664, 170, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On Triton"],
+  op: [330, 12, 200, "hot", "user", "Security officer", "Makes every decision", "At the site"],
+  cam: [15, 430, 140, "hot", "cam", "Cameras", "Perimeter video", "Any RTSP camera"],
+  pre: [200, 430, 150, "hot", "pre", "Motion Detector", "Skips still frames", "CPU · no model"],
+  eye: [365, 430, 150, "hot", "eye", "Motion Analyzer", "Finds people", "RF-DETR"],
+  zone: [530, 430, 150, "hot", "zone", "Follow & Check Zones", "Tracks people in zones", "Areas · tripwires"],
+  bell: [330, 222, 200, "hot", "bell", "Site console", "Alarms, wall, zones", "Works with the link down"],
+  bus: [705, 430, 140, "hot", "bus", "Site RabbitMQ", "Events, kept 7 days", "Never video"],
+  det: [365, 664, 150, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On the site GPU"],
+  up: [705, 664, 140, "", "flow", "Uplink", "Store and forward", "Alarms first"],
+  hop: [1100, 12, 220, "", "user", "Operations centre", "Every site on one page", "At the data centre"],
+  hub: [1150, 190, 180, "", "bell", "Operations centre app", "Fleet · alarms · metrics", "Rings · bandwidth caps"],
+  gem: [955, 190, 180, "", "bolt", "GemFire", "Live view of every site", "In-memory"],
+  hrmq: [955, 400, 180, "", "bus", "Tanzu RabbitMQ", "Every site's events", "Kept 14 days"],
+  tri: [955, 530, 180, "ai", "tri", "Triage agent", "Routine · Review · Urgent", "Code rule · model words"],
+  llm: [962, 700, 166, "ai", "chat", "Language model", "Triage, briefing, Ask", "Gemma 4 26B · Google"],
+  scdf: [1150, 400, 180, "", "flow", "Data Flow", "Events into the warehouse", "Spring Cloud Data Flow"],
+  db: [1150, 530, 180, "", "db", "Greenplum", "The record of every site", "Analysis in-database"],
+  lake: [1150, 700, 180, "", "lake", "Tanzu Data Lake", "Clips of alarms", "Written through PXF"],
 };
 // Arrows: [wire id, kind, both ways, points, label lines, label x, y, anchor]
 const EDGES = [
-  ["op", "alert", true, [[710, 116], [710, 222]], ["Alerts · snapshots", "Acknowledge · clear"], 720, 160, "start"],
-  ["pre", "alert", false, [[180, 482], [262, 482]], ["RTSP video"], 221, 472, "middle"],
-  ["eye", "alert", false, [[422, 482], [452, 482]], [], 0, 0, ""],
-  ["zone", "alert", false, [[612, 482], [642, 482]], [], 0, 0, ""],
-  ["bus", "alert", false, [[802, 482], [868, 482]], ["Zone", "events"], 835, 458, "middle"],
-  ["bell", "alert", true, [[953, 430], [953, 258], [810, 258]], ["Alarms · zone settings"], 872, 249, "middle"],
-  ["scdf", "flow", false, [[1038, 482], [1080, 482]], [], 0, 0, ""],
-  ["gem", "flow", false, [[1197, 430], [1197, 329]], ["Hot state"], 1206, 385, "start"],
-  ["db", "flow", false, [[1197, 534], [1197, 556]], [], 0, 0, ""],
-  ["lake", "flow", false, [[1197, 660], [1197, 682]], [], 0, 0, ""],
-  ["q", "flow", true, [[810, 304], [1052, 304], [1052, 608], [1080, 608]], ["Dashboard · Ask queries"], 878, 296, "middle"],
-  ["det", "infer", true, [[532, 534], [532, 664]], ["Frames → people"], 541, 602, "start"],
-  ["llm", "infer", true, [[650, 326], [650, 342], [237, 342], [237, 716], [255, 716]], ["Ask · briefing · triage: crop + facts → words"], 444, 360, "middle"],
-  ["tri", "flow", true, [[610, 290], [530, 290]], ["Alarm", "priority"], 570, 266, "middle"],
-  ["trillm", "infer", false, [[350, 318], [350, 342]], [], 0, 0, ""],
+  ["op", "alert", true, [[430, 116], [430, 222]], ["Alerts · snapshots", "Acknowledge · clear"], 440, 160, "start"],
+  ["pre", "alert", false, [[155, 482], [200, 482]], [], 0, 0, ""],
+  ["eye", "alert", false, [[350, 482], [365, 482]], [], 0, 0, ""],
+  ["zone", "alert", false, [[515, 482], [530, 482]], [], 0, 0, ""],
+  ["bus", "alert", false, [[680, 482], [705, 482]], [], 0, 0, ""],
+  ["bell", "alert", true, [[775, 430], [775, 300], [530, 300]], ["Alarms · zone settings"], 650, 292, "middle"],
+  ["det", "infer", true, [[440, 534], [440, 664]], ["Frames → people"], 449, 602, "start"],
+  ["up", "flow", false, [[775, 534], [775, 664]], ["Every event"], 784, 602, "start"],
+  ["wan", "flow", true, [[845, 716], [905, 716], [905, 452], [955, 452]], ["Events, alarms first →", "← Fleet settings"], 775, 792, "middle"],
+  ["tri", "infer", true, [[530, 248], [890, 248], [890, 582], [955, 582]], ["Triage · briefing · Ask · Activity"], 710, 240, "middle"],
+  ["trillm", "infer", true, [[1045, 634], [1045, 700]], [], 0, 0, ""],
+  ["scdf", "flow", false, [[1135, 452], [1150, 452]], [], 0, 0, ""],
+  ["db", "flow", false, [[1240, 504], [1240, 530]], [], 0, 0, ""],
+  ["lake", "flow", false, [[1240, 634], [1240, 700]], [], 0, 0, ""],
+  ["gem", "flow", false, [[1000, 400], [1000, 294]], ["Live state"], 1008, 352, "start"],
+  ["fleet", "flow", false, [[1200, 294], [1200, 340], [1100, 340], [1100, 400]], ["Fleet settings"], 1150, 332, "middle"],
+  ["hubgem", "flow", true, [[1135, 242], [1150, 242]], [], 0, 0, ""],
+  ["hop", "flow", true, [[1210, 116], [1210, 190]], [], 0, 0, ""],
 ];
 
 const METRIC = {
@@ -73,20 +80,88 @@ const METRIC = {
   zone: () => { const n = Object.keys(S.occupied).length; return `${n} camera${n === 1 ? "" : "s"} occupied`; },
   bell: () => `${S.alarms.filter((a) => a.state !== "CLEARED").length} open alarms`,
   bus: () => `${ST.rate ?? "—"} events / min`,
+  up: () => !ST.hub ? "no hub: standalone" : ST.hub.link === "up" ? `linked${ST.hub.backlog ? ` · ${num(ST.hub.backlog)} waiting` : ""}`
+    : `down · ${num(ST.hub.backlog)} waiting`,
+  hrmq: () => ST.hub ? `${num(Object.values(ST.hub.sent || {}).reduce((a, b) => a + b, 0))} sent from this site` : "—",
   db: () => `${num(ST.rows?.zone_events)} events stored`,
   det: () => `${avgDet()} ms per frame`,
   llm: () => `${ST.agent?.questions ?? 0} questions answered`,
   tri: () => ST.triage?.on ? `${num(ST.rows?.triaged)} alarms triaged` : "off: no language model",
   lake: () => ST.clips?.on ? `${num(ST.rows?.clips)} alarm clips${ST.clips.failed ? ` · ${ST.clips.failed} not stored` : ""}` : "clips off",
-  gem: () => `${ST.follow?.held ?? 0} fingerprints · ${ST.follow?.links ?? 0} handoffs`,
 };
 
 const MODELS = [
-  ["Find people in each frame", "RF-DETR Medium", "Roboflow · US", "Apache-2.0"],
-  ["Answer questions (Ask)", "Gemma 4 26B", "Google · US", "Gemma terms*"],
-  ["Triage each alarm: check the crop, word the reasons", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
-  ["Describe clothing on an alarm", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
-  ["Follow a person across cameras", "OSNet-AIN", "QMUL · UK", "MIT code, research weights*"],
+  ["Find people in each frame", "Site", "RF-DETR Medium", "Roboflow · US", "Apache-2.0"],
+  ["Follow a person across cameras", "Site", "OSNet-AIN", "QMUL · UK", "MIT code, research weights*"],
+  ["Triage each alarm: check the crop, word the reasons", "Data centre", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
+  ["Answer questions (Ask), write the shift briefing", "Data centre", "Gemma 4 26B", "Google · US", "Gemma terms*"],
+  ["Describe clothing on an alarm", "Data centre", "Gemma 4 26B (vision)", "Google · US", "Gemma terms*"],
+];
+
+// What happens where (the panels under the diagram). Keep in step with CLAUDE.md "When a site's link is down".
+const WHERE = [
+  ["At each site", "One GPU box per facility, on VCF Edge. It needs nothing from the data centre to raise an alarm.", [
+    "Cameras to an alarm in about a second: people found on the site GPU, followed, checked against zones.",
+    "The security officer acknowledges and clears here: the alarm queue, the wall, following across cameras.",
+    "Seven days of events on the site's own RabbitMQ. A restarted console rebuilds its open alarms from them.",
+    "Fingerprints for following live in memory for one walking window and never leave the site.",
+    "The uplink sends every event to the data centre as it happens, alarms first, and holds them while the link is down.",
+  ]],
+  ["At the data centre", "Tanzu Platform on VCF: one place that gathers, assesses and manages every site.", [
+    "The language model: triage of each alarm, the shift briefing, and Ask.",
+    "The record: every event and decision in Greenplum, alarm clips in the data lake. Activity reads it.",
+    "The operations centre: every site's link, cameras and open alarms; alarms and metrics across sites.",
+    "Fleet management: release rings and bandwidth caps, which each site pulls when its link allows.",
+    "GemFire keeps the live view of every site in memory; Data Flow streams events into the warehouse.",
+  ]],
+];
+// Click a box: what it does, where it runs, what happens to it when the link drops. [title, where, what, link down]
+const ABOUT = {
+  op: ["Security officer", "Site", "Watches the wall and the alarm queue on the site console. Every decision is theirs: acknowledge, clear, agree or disagree with triage. Argus describes; it never decides.", "Works as before: alarms keep coming."],
+  cam: ["Cameras", "Site", "Any RTSP camera, on the site's own network. Video stays at the site: it never goes over RabbitMQ and never crosses the WAN. Only the clip of an alarm that needs review is sent, as evidence.", "Unaffected."],
+  pre: ["Motion Detector", "Site, CPU", "Compares each frame with a learned background in about 1 ms, and skips the GPU when nothing moved near a zone. It only saves GPU work: a frame still goes to the detector if anything moved in or near a zone, if someone is tracked, or every 2 s.", "Unaffected."],
+  eye: ["Motion Analyzer", "Site, GPU", "Finds people in each frame with RF-DETR on the site GPU (Triton, TensorRT). Every frame is sent at one size, so the GPU never rebuilds its engine mid-alarm.", "Unaffected."],
+  zone: ["Follow & Check Zones", "Site", "Follows each person frame to frame and checks their feet against the camera's zones: areas (alarm after a dwell), tripwires (alarm on an inward crossing) and exclusions. Zones carry schedules, so a zone can be armed after hours only.", "Unaffected. Editing zones needs the link (they are stored at the data centre); the site keeps the last ones it was given."],
+  bell: ["Site console", "Site", "One alarm per camera while it is open; people who enter join it. The alarm card and the lit camera appear at once. It also follows a person between linked cameras (appearance plus walking time), keeps the alarm queue, and cuts each alarm's clip. If it restarts it rebuilds its open alarms from the site's own events.", "Alarms, acknowledge, clear and following carry on. Triage, the briefing, Ask and Activity say they need the link."],
+  bus: ["Site RabbitMQ", "Site", "The site's event bus: zone events, alarm actions, tracks, handoffs and the zone settings, kept as streams for 7 days. Every part of the site reads from it, and nothing on it is lost when a reader restarts.", "Keeps everything until the link returns."],
+  det: ["Vision models", "Site, GPU", "RF-DETR finds people (Roboflow, US, Apache-2.0). OSNet-AIN turns a few crops of a person into an appearance fingerprint for following between cameras (QMUL, UK). Fingerprints stay in memory for one walking window and never leave the site.", "Unaffected."],
+  up: ["Uplink", "Site", "Store and forward. Reads the site's streams from where it last stopped and sends them to the data centre, alarms first, then handoffs, zone events and tracks. Each message counts as sent only when the data centre confirms it, so an outage or restart resumes exactly where it stopped. Sends a heartbeat every 5 s and reads the fleet settings back.", "Holds every event and counts the backlog. When the link returns it drains, alarms first: nothing lost or doubled."],
+  hop: ["Operations centre", "Data centre", "The people who look after every site: which sites are linked, open alarms across sites, response times, and which release each site runs.", "Sees the site as down, then out of contact after 20 s without a heartbeat."],
+  hub: ["Operations centre app", "Data centre", "One page for every site. Fleet: each site's link, cameras, open alarms, backlog and release. Alarms across sites with triage priority. Metrics: alarms per hour, time to acknowledge and clear, triage mix, link uptime. Management: release rings and bandwidth caps, with a change log.", "Shows the site's last report and how long it has been silent."],
+  gem: ["GemFire", "Data centre", "Keeps the live view of every site in memory (open alarms, link state), so the operations centre answers instantly without querying the warehouse.", "Holds the site's last known state."],
+  hrmq: ["Tanzu RabbitMQ", "Data centre", "Receives every site's events on one stream, kept 14 days, each tagged with its site. Also carries the fleet settings back out: every site reads the latest from it, so nothing is pushed into a site.", "Receives the site's backlog when it reconnects."],
+  tri: ["Triage agent", "Data centre", "An advisory priority on each alarm: Routine, Review or Urgent. The model looks at the crop (a person? moving how?), a fixed rule in code sets the priority, and the model words the reasons. It orders the security officer's queue but never hides, acknowledges or clears an alarm.", "Does not run. The alarm stays in Needs review, says why, and is triaged when the link returns."],
+  llm: ["Language model", "Data centre", "Gemma 4 26B (Google, US), open-weight, on VMware Private AI Foundation with NVIDIA. It does triage's look and wording, writes the shift briefing from facts the code computes, and answers Ask with six fixed, read-only query tools. It is never on the alarm path.", "Unreachable from the site: the briefing keeps the last one and Ask says the link is down."],
+  scdf: ["Data Flow", "Data centre", "Spring Cloud Data Flow streams every site's events into Greenplum, each row with its site, and keeps GemFire's live view current. A repeat delivery is dropped, not doubled.", "Waits for the site's backlog."],
+  db: ["Greenplum", "Data centre", "The record of every site: zone events, tracks, alarms and every action on them, handoffs, triage runs and verdicts, zones and their change log, fleet settings. Activity, Ask, the briefing and the operations centre's metrics all read it. Analysis runs in the database.", "Has the site's events up to the moment the link dropped; the rest arrive when it returns."],
+  lake: ["Tanzu Data Lake", "Data centre", "The clips of alarms that need review: the camera's own video, about 20 s around the alarm, cut without re-encoding. Written through Greenplum (PXF), so the console needs no Hadoop client. Routine alarms keep no clip.", "Clips wait at the site and upload when the link returns."],
+};
+// An alarm, step by step. [where, what]
+const ALARM_STEPS = [
+  ["Site", "The camera streams to the site box. The Motion Detector skips still frames."],
+  ["Site GPU", "RF-DETR finds people; each is followed from frame to frame."],
+  ["Site", "A person's feet enter an armed zone: a zone event goes on the site's RabbitMQ."],
+  ["Site", "The console raises the alarm: the camera lights red and the card appears, about a second after the frame."],
+  ["Site", "If the person came from a linked camera, the alarm says where they were possibly seen before."],
+  ["Data centre", "About 8 s later the triage agent looks and sets a priority; Review and Urgent pop up for the officer."],
+  ["Site", "The security officer acknowledges and clears. Every step is recorded with who did it."],
+  ["Data centre", "The uplink has sent each step as it happened: Greenplum holds the record, the data lake the clip, the operations centre shows it across sites."],
+];
+// What stands in for the target today. Keep in step with CLAUDE.md "Dev deployment today".
+const DEMO_TODAY = [
+  ["The two sites", "One workstation stands in for both sites' GPU boxes, with one RTX GPU shared, and recorded MEVA footage (CC-BY-4.0, Kitware and IARPA) as the cameras."],
+  ["Eight more sites", "Simulated, and marked so: they send heartbeats only, so no alarm or metric comes from them."],
+  ["Data centre", "Tanzu Platform, with the operations centre, its ingest and the simulated sites running on it."],
+  ["Data Flow", "A small ingest app on Tanzu Platform does its job until the Data Flow processors are built."],
+  ["GemFire", "Created on the platform, not used yet: the operations centre reads Greenplum directly."],
+  ["Language model", "Gemma 4 on a shared GPU host stands in for Private AI Foundation."],
+];
+const LINK_DOWN = [
+  ["Detection, zones, alarms, acknowledge and clear, following", "Carry on at the site"],
+  ["Alarm clips", "Cut at the site, held, uploaded when the link returns"],
+  ["Triage", "Waits: the alarm stays in Needs review and says why"],
+  ["Shift briefing, Ask, Activity, zone editing", "Say they need the link"],
+  ["Events", "Kept at the site, sent alarms first when the link returns: nothing lost or doubled"],
 ];
 
 const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, lastTriage: null, timer: null };
@@ -130,20 +205,37 @@ function diagram() {
   };
   const marker = (k) => `<marker id="m-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="mk ${k}"/></marker>`;
   return `<div class="arch" style="width:${W}px;height:${H}px">
-    <div class="legend-k"><span><i class="alert"></i>Alert path</span><span><i class="flow"></i>Supporting flow</span><span><i class="infer"></i>AI inference</span></div>
-    <div class="onsite"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Nothing leaves the site<span>No cloud service, no internet at runtime</span></div>
+    <div class="legend-k" style="top:868px"><span><i class="alert"></i>Alert path</span><span><i class="flow"></i>Supporting flow</span><span><i class="infer"></i>AI inference</span></div>
+    <div class="onsite" style="left:580px;right:auto"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Alarms never wait for the data centre<span>No cloud service, no internet at runtime</span></div>
     ${BOXES.map(box).join("")}
-    <svg class="wires" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs>${["alert", "flow", "infer"].map(marker).join("")}</defs>${EDGES.map(edge).join("")}</svg>
+    <svg class="wires" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><defs>${["alert", "flow", "infer"].map(marker).join("")}</defs>
+      <rect class="wan" x="868" y="140" width="64" height="700" rx="10"/><text class="wan-l" x="900" y="166" text-anchor="middle">WAN</text>
+      <text x="900" y="184" text-anchor="middle">may drop</text>${EDGES.map(edge).join("")}</svg>
     ${Object.entries(NODES).map(nd).join("")}
-    <div class="tdi-note" style="left:1080px;top:800px;width:235px">Analysis runs on TDI, next to the data: dashboards, alarm response times, audit, the Ask agent's queries.</div>
   </div>`;
 }
 
 function buildStack() {
   $("#stack").innerHTML = `
     <div class="stk-head"><div><h1>How Argus works</h1>
-      <p>From a camera frame to a security officer's alert in under a second, on VMware Cloud Foundation.</p></div></div>
+      <p>Each site turns a camera frame into a security officer's alert in under a second, on its own. The data centre gathers, assesses and manages every site.</p></div></div>
     <div class="arch-wrap">${diagram()}</div>
+    <div class="explain">
+      <div class="panel about" id="about"></div>
+      <div class="panel"><h3>An alarm, step by step</h3>
+        <ol class="steps">${ALARM_STEPS.map(([w, t]) => `<li><span class="at ${w === "Data centre" ? "dc" : ""}">${w}</span>${t}</li>`).join("")}</ol>
+        <p class="note">Steps 1 to 5 and 7 happen at the site and need nothing from the data centre.</p></div>
+    </div>
+    <div class="where">${WHERE.map(([h, lede, items]) => `<div class="panel"><h3>${h}</h3><p class="note">${lede}</p>
+      <ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul></div>`).join("")}
+      <div class="panel"><h3>Between the site and the data centre</h3><p class="note">One link per site, which may be slow or drop for hours.</p>
+        <ul><li><b>Up:</b> every event, as it happens, alarms first. The site counts a message sent only when the data centre confirms it, so an outage or a restart resumes exactly where it stopped.</li>
+          <li><b>Down:</b> the fleet settings: each site's release ring, the release that ring should run, and a bandwidth cap. Sites pull them; nothing is pushed into a site.</li>
+          <li><b>While linked:</b> the site console asks the data centre for triage, the briefing, Ask and Activity, and uploads alarm clips.</li>
+          <li><b>Every 5 s:</b> a heartbeat with the site's cameras, backlog and release. The operations centre calls a site out of contact after 20 s without one.</li></ul></div>
+      <div class="panel"><h3>When a site's link drops <span class="legend" id="link-now"></span></h3>
+        <table class="tbl">${LINK_DOWN.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</table>
+        <p class="note">Measured on this demo: a 60 s outage with alarms raised during it; every event reached the record exactly once.</p></div></div>
     <div class="panel tri-how"><h3>How an alarm is triaged <span class="legend">advisory, off the alarm path: the alarm is already on screen</span></h3>
       <div class="tri-steps">${TRIAGE_STEPS.map(([k, t], i) => `<div><b><i>${i + 1}</i>${k}</b><p>${t}</p></div>`).join("")}</div>
       <table class="tbl tri-rules">${TRIAGE_RULES.map(([p, r]) => `<tr><td>${triChip({ priority: p })}</td><td>${r}</td></tr>`).join("")}</table>
@@ -151,21 +243,46 @@ function buildStack() {
       <p class="note">Up front in the Alarms pane: Urgent, then Review, then alarms not yet triaged; Routine folds below. The officer can agree or disagree with each one, and every look is in the audit trail.</p></div>
     <div class="stk-grid">
       <div class="panel"><h3>AI models</h3>
-        <table class="tbl"><tr><th>Job</th><th>Model</th><th>Made by</th><th>Licence</th></tr>
-        ${MODELS.map((m) => `<tr><td>${m[0]}</td><td><b>${m[1]}</b></td><td>${m[2]}</td><td>${m[3]}</td></tr>`).join("")}
+        <table class="tbl"><tr><th>Job</th><th>Runs at</th><th>Model</th><th>Made by</th><th>Licence</th></tr>
+        ${MODELS.map((m) => `<tr><td>${m[0]}</td><td>${m[1]}</td><td><b>${m[2]}</b></td><td>${m[3]}</td><td>${m[4]}</td></tr>`).join("")}
         </table>
-        <p class="note">US-made models first, UK/EU second, never PRC-origin. Open-weight models only, held on site with checksums. *Gemma's licence and the OSNet-AIN weights (trained on a research-only dataset) are flagged for legal review.</p></div>
+        <p class="note">US-made models first, UK/EU second, never PRC-origin. Open-weight models only, held on the customer's hardware with checksums. *Gemma's licence and the OSNet-AIN weights (trained on a research-only dataset) are flagged for legal review.</p></div>
       <div class="stk-side">
         <div class="panel"><h3>Guardrails</h3>
           <ul class="never"><li>Never recognises faces or identifies anyone</li><li>No watchlist or identity database</li>
-            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the security officer decides</li>
+            <li>No video, images or questions sent to a cloud service</li><li>AI describes; the security officer decides</li><li>Alarms never wait for the data centre or its language model</li>
             <li>Triage judges the situation, never the person, and never hides or clears an alarm</li></ul></div>
-        <div class="panel"><h3>Live record <span class="legend">Greenplum</span></h3>
+        <div class="panel"><h3>Live record <span class="legend">Greenplum, at the data centre</span></h3>
           <div class="rec" id="rec"></div></div>
       </div>
-    </div>`;
+    </div>
+    <details class="panel demo-today"><summary>In this demo: what stands in for the target today</summary>
+      <table class="tbl">${DEMO_TODAY.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</table></details>`;
+  showAbout(null);
+  document.querySelectorAll(".arch .nd").forEach((el) => {
+    el.tabIndex = 0;
+    el.onclick = () => { showAbout(el.dataset.step); $("#about").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+    el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showAbout(el.dataset.step); } };
+  });
   $("#tri-log").onclick = () => { openCam(null, 60); setTimeout(() => document.querySelector(".trilog")?.scrollIntoView({ behavior: "smooth" }), 900); };
   window.addEventListener("resize", fitStack);
+}
+
+function showAbout(id) {
+  document.querySelectorAll(".arch .nd.sel").forEach((el) => el.classList.remove("sel"));
+  const a = ABOUT[id];
+  if (!a) {
+    $("#about").innerHTML = `<h3>What each box does</h3><p class="about-hint">Select any box in the diagram to see what it does,
+      where it runs, and what happens to it when a site's link drops.</p>
+      <p class="note">Gold boxes are the alarm path, all at the site. Blue boxes are AI models. The rest supports, records and manages.</p>`;
+    return;
+  }
+  document.querySelector(`.arch .nd[data-step="${id}"]`)?.classList.add("sel");
+  const [title, where, what, down] = a;
+  $("#about").innerHTML = `<h3>${title} <span class="legend">${where}</span></h3><p>${what}</p>
+    <p class="about-down"><b>When the link drops:</b> ${down}</p>
+    <button class="btn ghost" id="about-x">Back to the overview</button>`;
+  $("#about-x").onclick = () => showAbout(null);
 }
 
 function fitStack() {
@@ -179,7 +296,7 @@ function fitStack() {
 async function loadStack() {
   try {
     const d = await (await fetch("/api/stack")).json();
-    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow; ST.triage = d.triage; ST.clips = d.clips;
+    ST.rows = d.rows; ST.agent = d.agent; ST.follow = d.follow; ST.triage = d.triage; ST.clips = d.clips; ST.hub = d.hub;
     if (ST.lastTriage != null && d.triage?.runs > ST.lastTriage) pulse(["bell", "tri", "llm"]);
     ST.lastTriage = d.triage?.runs ?? null;
     const now = Date.now();
@@ -188,7 +305,7 @@ async function loadStack() {
       const [t0, e0] = ST.hist[0];
       ST.rate = Math.round(((d.events_seen - e0) * 60000) / Math.max(1, now - t0));
     }
-    if (ST.lastEvents != null && d.events_seen > ST.lastEvents) pulse(["zone", "bus", "scdf", "db"]);
+    if (ST.lastEvents != null && d.events_seen > ST.lastEvents) pulse(["zone", "bus", "up", "wan", "hrmq", "scdf", "db"]);
     ST.lastEvents = d.events_seen;
   } catch {}
   renderStackLive();
@@ -211,6 +328,10 @@ function renderStackLive() {
   const alarm = Object.keys(S.occupied).length > 0;
   for (const k of ["zone", "bell", "op"]) document.querySelector(`.nd[data-step="${k}"]`)?.classList.toggle("alarm", alarm);
   document.querySelector('.nd[data-step="eye"]')?.classList.toggle("busy", inViewNow() > 0);
+  const cut = !!ST.hub && ST.hub.link !== "up";  // the hub-held paths wait; everything at the site carries on
+  document.querySelector('.nd[data-step="up"]')?.classList.toggle("cut", cut);
+  for (const w of ["wan", "tri"]) document.querySelector(`[data-wire="${w}"]`)?.classList.toggle("cut", cut);
+  $("#link-now").textContent = !ST.hub ? "" : cut ? "this site's link is down now" : "this site is linked now";
   const r = ST.rows || {};
   $("#rec").innerHTML = [["zone_events", "zone events"], ["tracks", "people tracked"], ["alarms", "alarms"],
     ["triaged", "alarms triaged"], ["audit", "audit entries"], ["zones", "zones"]]

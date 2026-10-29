@@ -1,7 +1,7 @@
 """Zone events -> operator alarms. One open alarm per camera; people who enter while it is open join it.
 
-This is the logic `ag-alarm` (SCDF, Java) will own once the stream is built, with GemFire as the
-store. Until then it runs in the console process and lives in memory (lost on restart).
+It runs in the site console and lives in memory. On a restart the console rebuilds it from the site's own
+ag.alarm-events stream (restore), so an open alarm survives with or without the hub.
 
 Lifecycle: NEW (raised on the first `enter`) -> ACKNOWLEDGED -> CLEARED, both operator actions.
 A camera is "occupied" while any of its alarm's people are still inside a zone. Clearing closes the
@@ -312,6 +312,59 @@ class AlarmBook:
     def _crops(self) -> None:
         while True:
             self.crop(self._crop_q.get())
+
+    def restore(self, records: list[dict]) -> list[str]:
+        """Rebuild alarms from the site's own ag.alarm-events after a restart (oldest record first), so an open
+        alarm survives the console even with the hub out of reach. Each alarm takes its latest record; the audit
+        is rebuilt from the actions. Who is inside now is not restored: the next enter lights the camera again.
+        Returns the ids of the open alarms restored. Emits nothing: these are already on the record."""
+        latest: dict[str, dict] = {}
+        audits: dict[str, list[dict]] = {}
+        for r in records:
+            al = r.get("alarm") or {}
+            aid = al.get("alarm_id")
+            if not aid or (SITE_ID and r.get("site_id") not in (None, SITE_ID)):
+                continue
+            latest[aid] = r
+            act = r.get("action", "")
+            if act == "updated":
+                continue
+            note = {"raised": "person in " + ", ".join(al.get("zones") or []),
+                    "triaged": (al.get("triage") or {}).get("priority"),
+                    "triage_verdict": (al.get("triage") or {}).get("priority")}.get(act)
+            label = {"triage_verdict": "TRIAGE " + str((al.get("triage") or {}).get("verdict", "")).upper() + "D",
+                     "clip_stored": "CLIP STORED"}.get(act, act.upper())
+            audits.setdefault(aid, []).append({"at": r.get("at"), "action": label, "by": r.get("actor", "system")}
+                                              | ({"note": note} if note else {}))
+        now = datetime.now(UTC)
+        opened: list[str] = []
+        with self._lock:
+            for aid, r in sorted(latest.items(), key=lambda kv: kv[1]["alarm"]["raised_at"]):
+                if aid in self._alarms:
+                    continue
+                al = r["alarm"]
+                raised = _ts(al["raised_at"])
+                a = Alarm(aid, al["cam_id"], al.get("cam_name") or al["cam_id"], al.get("mode") or "",
+                          raised_at=raised, received_at=_ts(al["published_at"]) if al.get("published_at") else raised,
+                          state=al.get("state") or "NEW", zones=dict(zip(al.get("zone_ids") or [], al.get("zones") or [])),
+                          seen={al["first_track"]} if al.get("first_track") else set(), score=al.get("score") or 0.0,
+                          box_h_px=al.get("box_h_px") or 0.0, first_track=al.get("first_track") or "",
+                          acked_at=al.get("acked_at"), acked_by=al.get("acked_by"), cleared_at=al.get("cleared_at"),
+                          audit=audits.get(aid, []), incident_id=al.get("incident_id") or "",
+                          trail=al.get("trail") or [], triage=al.get("triage"), clip=al.get("clip"))
+                a.last_activity = _ts(al["last_activity"]) if al.get("last_activity") else raised
+                if a.state != "CLEARED":
+                    a.audit.append({"at": now.isoformat(), "action": "RESTORED", "by": "system",
+                                    "note": "the console restarted; rebuilt from the site's event stream"})
+                    if a.first_track and self._fetch_crop:
+                        a.crop_ref = (a.cam_id, a.first_track)  # ag-vision may still hold it (10 min)
+                        self._crop_q.put(aid)
+                    self._open[a.cam_id] = aid  # raised in order, so the newest open alarm per camera wins
+                    opened.append(aid)
+                self._alarms[aid] = a
+            self._trim()
+            self._bump()
+        return opened
 
     def _trim(self) -> None:
         closed = [k for k, a in self._alarms.items() if a.state == "CLEARED"]

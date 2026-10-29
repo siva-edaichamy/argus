@@ -96,7 +96,10 @@ class ClipKeeper(threading.Thread):
         for aid, a in alarms.items():
             if aid in self._done:
                 continue
-            raised = datetime.fromisoformat(a["raised_at"]).timestamp()
+            if a.get("clip"):  # stored before a restart (restored alarm)
+                self._done.add(aid)
+                continue
+            raised =datetime.fromisoformat(a["raised_at"]).timestamp()
             if aid not in self._held:
                 if now < raised + POST_S:
                     continue  # the clip's window has not passed yet
