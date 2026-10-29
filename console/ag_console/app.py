@@ -2,7 +2,7 @@
 
     uv run uvicorn ag_console.app:app --port 8095
 
-Env: AG_RABBIT_URI (or a bound p.rabbitmq on CF), AG_VISION_URL (default http://127.0.0.1:8090),
+Env: AG_RABBIT_URI (or a bound p.rabbitmq on CF), AG_VISION_URL (default http://127.0.0.1:8090; several, comma-separated, on CF),
 AG_REID_THRESHOLD / AG_REID_MARGIN (the follower's match rule).
 The browser gets frames through this process (/api/cams/{cam}/snapshot.jpg) and state over SSE.
 """
@@ -30,7 +30,7 @@ from .alarms import AlarmBook
 from .clips import ClipKeeper
 from .db import pool
 from .zones import Invalid, ZoneStore
-from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer
+from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer, rabbit_uri
 from .follow import Follower
 from .triage import Triage
 
@@ -64,16 +64,6 @@ cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" high
 consumer: EventConsumer | None = None
 
 
-def _rabbit_uri() -> str | None:
-    if uri := os.environ.get("AG_RABBIT_URI"):
-        return uri
-    for svcs in json.loads(os.environ.get("VCAP_SERVICES", "{}")).values():
-        for svc in svcs:
-            if "rabbitmq" in svc.get("tags", []) or svc.get("label") == "p.rabbitmq":
-                return svc["credentials"]["uri"]
-    return None
-
-
 zone_store = ZoneStore(lambda cfg: publisher and publisher.publish("config.zones", cfg))
 ACTOR = "operator@console"  # no sign-in in the demo; the audit trail records this
 
@@ -103,7 +93,7 @@ def _expiry() -> None:
 async def lifespan(_: FastAPI):
     global consumer, publisher
     cams.start()
-    if uri := _rabbit_uri():
+    if uri := rabbit_uri():
         publisher = Publisher(uri)
         publisher.start()
         consumer = EventConsumer(uri, book)
@@ -154,7 +144,7 @@ def cam_frame(cam: str) -> Response:
         hit = _frames.get(cam)
     if not hit or now - hit[0] > FRAME_TTL_S:
         try:
-            with urllib.request.urlopen(f"{VISION_URL.rstrip('/')}/cams/{cam}/snapshot.jpg", timeout=3) as r:
+            with urllib.request.urlopen(f"{cams.url_for(cam)}/cams/{cam}/snapshot.jpg", timeout=3) as r:
                 hit = (now, r.read())
         except Exception as e:
             raise HTTPException(503, f"no frame from ag-vision: {e.__class__.__name__}")
@@ -250,14 +240,14 @@ def _zone_config() -> dict:
 
 def _frame(cam: str) -> bytes | None:
     try:
-        with urllib.request.urlopen(f"{VISION_URL}/cams/{cam}/snapshot.jpg", timeout=3) as r:
+        with urllib.request.urlopen(f"{cams.url_for(cam)}/cams/{cam}/snapshot.jpg", timeout=3) as r:
             return r.read()
     except OSError:
         return None
 
 
 triage = Triage(lambda: agent.cfg, book, _zone_config, _frame)
-clips = ClipKeeper(book, VISION_URL, triage.is_alive)
+clips = ClipKeeper(book, cams.url_for, triage.is_alive)
 
 
 @app.get("/api/alarms/{alarm_id}/clip.mp4")

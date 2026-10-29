@@ -13,5 +13,5 @@ svc p.rabbitmq on-demand-single-node ag-rabbit   # event bus
 svc dataflow   standard              ag-dataflow # SCDF server (creates its own relational + messaging proxies)
 svc ai-models  gemma4:26b            ag-vlm      # GenAI proxy -> Ollama on the A100
 # GemFire: parked until the tile (and its stemcell) is installed.
-# Greenplum: user-provided, created by deploy/cf/create_ups.sh from .env (not in git).
+# Greenplum: user-provided, created by deploy/cf/create_ups.py from .env (not in git).
 cf services

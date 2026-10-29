@@ -11,11 +11,13 @@ from __future__ import annotations
 import json
 import logging
 import os
+import ssl
 import threading
 import time
 import urllib.request
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
 
 from . import dash
 
@@ -30,10 +32,27 @@ def llm_config() -> dict:
             if "genai" in svc.get("tags", []) or svc.get("label") in ("genai", "ai-models"):
                 c = svc["credentials"]
                 ep = c.get("endpoint", c)
-                return {"base": ep["api_base"].rstrip("/"), "key": ep.get("api_key"),
+                # the proxy speaks OpenAI on its own path; plain api_base 404s on /chat/completions
+                base = ep.get("openai_api_base") or ep["api_base"]
+                return {"base": base.rstrip("/"), "key": ep.get("api_key"),
                         "model": c.get("model_name") or os.environ.get("AG_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
     return {"base": os.environ.get("AG_LLM_BASE_URL", "").rstrip("/"), "key": os.environ.get("AG_LLM_API_KEY"),
             "model": os.environ.get("AG_LLM_MODEL", "gemma4:26b"), "reasoning": reasoning}
+
+
+def _tls() -> ssl.SSLContext:
+    """The system CAs plus the foundation's own (CF mounts them at CF_SYSTEM_CERT_PATH), which sign the GenAI
+    proxy's certificate on *.sys."""
+    ctx = ssl.create_default_context()
+    for crt in sorted(Path(os.environ.get("CF_SYSTEM_CERT_PATH", "/etc/cf-system-certificates")).glob("*.crt")):
+        try:
+            ctx.load_verify_locations(crt)
+        except ssl.SSLError as e:
+            log.warning("CA %s not loaded: %s", crt.name, e)
+    return ctx
+
+
+TLS = _tls()
 
 
 def _chat(cfg: dict, messages: list[dict], tools: list[dict]) -> dict:
@@ -44,7 +63,7 @@ def _chat(cfg: dict, messages: list[dict], tools: list[dict]) -> dict:
                          # Gemma 4 reasons at length before each tool call; off cuts a 2-step answer ~4x
                          **({"reasoning_effort": cfg["reasoning"]} if cfg.get("reasoning") else {})}).encode(),
         headers={"Content-Type": "application/json", **({"Authorization": f"Bearer {cfg['key']}"} if cfg["key"] else {})})
-    with urllib.request.urlopen(req, timeout=180) as r:
+    with urllib.request.urlopen(req, timeout=180, context=TLS) as r:
         return json.load(r)
 
 

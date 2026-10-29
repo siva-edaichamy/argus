@@ -51,9 +51,9 @@ STORE_TIMEOUT_S = 300  # one clip's upload; a site LAN takes a second, the dev V
 
 
 class ClipKeeper(threading.Thread):
-    def __init__(self, book, vision_url: str, triage_on: Callable[[], bool]):
+    def __init__(self, book, vision_for: Callable[[str], str], triage_on: Callable[[], bool]):
         super().__init__(name="clips", daemon=True)
-        self.book, self.vision, self.triage_on = book, vision_url.rstrip("/"), triage_on
+        self.book, self.vision_for, self.triage_on = book, vision_for, triage_on  # cam -> ag-vision base URL
         self._held: dict[str, dict] = {}    # alarm_id -> {"data", "start", "end", "at"}
         self._done: set[str] = set()        # stored, dropped or missed: never looked at again
         self._cache: OrderedDict[str, bytes] = OrderedDict()
@@ -126,7 +126,7 @@ class ClipKeeper(threading.Thread):
         return True if age_s > UNDECIDED_S else None
 
     def _fetch(self, cam: str, start: float, end: float) -> bytes | None:
-        url = f"{self.vision}/cams/{cam}/clip.mp4?start={start:.3f}&end={end:.3f}"
+        url = f"{self.vision_for(cam)}/cams/{cam}/clip.mp4?start={start:.3f}&end={end:.3f}"
         try:
             with urllib.request.urlopen(url, timeout=10) as r:
                 return r.read()

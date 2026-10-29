@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import threading
 import urllib.request
@@ -120,22 +121,49 @@ class ReidConsumer(threading.Thread):
             threading.Event().wait(3)
 
 
-class CameraStatus(threading.Thread):
-    """Polls ag-vision /cams so the wall knows names, zones, fps and liveness."""
+def rabbit_uri() -> str | None:
+    """AG_RABBIT_URI (dev), else the bound p.rabbitmq service (CF)."""
+    if uri := os.environ.get("AG_RABBIT_URI"):
+        return uri
+    for svcs in json.loads(os.environ.get("VCAP_SERVICES", "{}")).values():
+        for svc in svcs:
+            if "rabbitmq" in svc.get("tags", []) or svc.get("label") == "p.rabbitmq":
+                return svc["credentials"]["uri"]
+    return None
 
-    def __init__(self, vision_url: str, every_s: float = 2.0):
+
+class CameraStatus(threading.Thread):
+    """Polls ag-vision /cams so the wall knows names, zones, fps and liveness.
+
+    `vision_urls` is one base URL or several, comma-separated: on CF each ag-vision app carries its own
+    cameras' footage, so the console learns from /cams which one serves a camera and asks it for frames."""
+
+    def __init__(self, vision_urls: str, every_s: float = 2.0):
         super().__init__(name="cams", daemon=True)
-        self.url, self.every = vision_url.rstrip("/") + "/cams", every_s
+        self.urls = [u.strip().rstrip("/") for u in vision_urls.split(",") if u.strip()]
+        self.every = every_s
         self.cams: list[dict] = []
         self.reachable = False
+        self._by_url: dict[str, list[dict]] = {}  # last answer per ag-vision, kept while it is away
+        self._up: dict[str, bool] = {}
+
+    def url_for(self, cam: str) -> str:
+        """Base URL of the ag-vision serving `cam` (the first one until it is known)."""
+        for url, cs in self._by_url.items():
+            if any(c["cam"] == cam for c in cs):
+                return url
+        return self.urls[0]
 
     def run(self) -> None:
         while True:
-            try:
-                with urllib.request.urlopen(self.url, timeout=3) as r:
-                    self.cams, self.reachable = json.load(r), True
-            except Exception as e:
-                if self.reachable:
-                    log.warning("ag-vision unreachable: %s", e)
-                self.reachable = False
+            for url in self.urls:
+                try:
+                    with urllib.request.urlopen(url + "/cams", timeout=3) as r:
+                        self._by_url[url], self._up[url] = json.load(r), True
+                except Exception as e:
+                    if self._up.get(url, True):
+                        log.warning("ag-vision %s unreachable: %s", url, e)
+                    self._up[url] = False
+            self.cams = [c for url in self.urls for c in self._by_url.get(url, [])]
+            self.reachable = all(self._up.get(url) for url in self.urls)
             threading.Event().wait(self.every)

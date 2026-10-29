@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 import time
 from datetime import timedelta
@@ -29,7 +28,7 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 from .db import pool  # noqa: E402  (needs the env first)
-from .feeds import declare  # noqa: E402
+from .feeds import declare, rabbit_uri  # noqa: E402
 
 log = logging.getLogger("devsink")
 FLUSH_S, FLUSH_ROWS, MARGIN = 2.0, 300, timedelta(minutes=3)
@@ -174,7 +173,9 @@ class AlarmEvents(Target):
 
 
 def run() -> None:
-    uri = os.environ["AG_RABBIT_URI"]
+    uri = rabbit_uri()
+    if not uri:
+        raise SystemExit("no RabbitMQ: set AG_RABBIT_URI or bind a p.rabbitmq service")
     targets = [ZoneEvents(), Tracks(), AlarmEvents(), Handoffs()]
     while True:
         try:
