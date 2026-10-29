@@ -6,7 +6,10 @@ import json
 import logging
 import os
 import queue
+import re
+import socket
 import threading
+import urllib.parse
 import urllib.request
 
 import pika
@@ -135,8 +138,10 @@ def rabbit_uri() -> str | None:
 class CameraStatus(threading.Thread):
     """Polls ag-vision /cams so the wall knows names, zones, fps and liveness.
 
-    `vision_urls` is one base URL or several, comma-separated: on CF each ag-vision app carries its own
-    cameras' footage, so the console learns from /cams which one serves a camera and asks it for frames."""
+    `vision_urls` is one base URL or several, comma-separated. A host name that resolves to several addresses
+    is several ag-vision instances: on CF `ag-vision.apps.internal` has one address per instance (one camera
+    each), so `cf scale` needs no change here. The console learns from /cams which one serves a camera and
+    asks it for frames and clips."""
 
     def __init__(self, vision_urls: str, every_s: float = 2.0):
         super().__init__(name="cams", daemon=True)
@@ -144,26 +149,47 @@ class CameraStatus(threading.Thread):
         self.every = every_s
         self.cams: list[dict] = []
         self.reachable = False
-        self._by_url: dict[str, list[dict]] = {}  # last answer per ag-vision, kept while it is away
+        self._by_ep: dict[str, list[dict]] = {}  # last answer per instance, kept while it is away
         self._up: dict[str, bool] = {}
+        self._where: dict[str, str] = {}  # cam -> instance base URL
 
     def url_for(self, cam: str) -> str:
         """Base URL of the ag-vision serving `cam` (the first one until it is known)."""
-        for url, cs in self._by_url.items():
-            if any(c["cam"] == cam for c in cs):
-                return url
-        return self.urls[0]
+        return self._where.get(cam, self.urls[0])
+
+    @staticmethod
+    def _expand(url: str) -> list[str]:
+        """One base URL per address the host resolves to (IPv4; an instance restarted elsewhere drops out)."""
+        u = urllib.parse.urlsplit(url)
+        try:
+            ips = sorted({a[4][0] for a in socket.getaddrinfo(u.hostname, u.port or 80, socket.AF_INET,
+                                                               socket.SOCK_STREAM)})
+        except OSError:
+            return [url]
+        if len(ips) <= 1:
+            return [url]
+        return [f"{u.scheme}://{ip}:{u.port or 80}{u.path}" for ip in ips]
 
     def run(self) -> None:
         while True:
-            for url in self.urls:
+            eps = [e for url in self.urls for e in self._expand(url)]
+            by, up = {e: self._by_ep[e] for e in eps if e in self._by_ep}, {}
+            for e in eps:
                 try:
-                    with urllib.request.urlopen(url + "/cams", timeout=3) as r:
-                        self._by_url[url], self._up[url] = json.load(r), True
-                except Exception as e:
-                    if self._up.get(url, True):
-                        log.warning("ag-vision %s unreachable: %s", url, e)
-                    self._up[url] = False
-            self.cams = [c for url in self.urls for c in self._by_url.get(url, [])]
-            self.reachable = all(self._up.get(url) for url in self.urls)
+                    with urllib.request.urlopen(e + "/cams", timeout=3) as r:
+                        by[e], up[e] = json.load(r), True
+                except Exception as ex:
+                    if self._up.get(e, True):
+                        log.warning("ag-vision %s unreachable: %s", e, ex)
+                    up[e] = False
+            where: dict[str, str] = {}
+            cams: dict[str, dict] = {}
+            for e in sorted(eps, key=lambda e: not up[e]):  # a live instance wins a camera over a stale answer
+                for c in by.get(e, []):
+                    if c["cam"] not in cams:
+                        cams[c["cam"]], where[c["cam"]] = c, e
+            self._by_ep, self._up, self._where = by, up, where
+            self.cams = sorted(cams.values(), key=lambda c: [int(t) if t.isdigit() else t
+                                                             for t in re.split(r"(\d+)", c["cam"])])
+            self.reachable = bool(eps) and all(up.values())
             threading.Event().wait(self.every)

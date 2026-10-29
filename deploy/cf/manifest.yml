@@ -1,20 +1,30 @@
 # Argus on Tanzu Platform (space `argus`). Push with deploy/cf/push.py, not plain `cf push`: it builds each
-# app's bundle under %LOCALAPPDATA%\argus\cf (code, requirements.txt exported from uv.lock, and for ag-vision
-# the MEVA loops, which never go in git) and pushes it with `-p`.
+# app's bundle under %LOCALAPPDATA%\argus\cf (code, requirements.txt exported from uv.lock with the wheels
+# vendored, and for ag-cams the MEVA loops and MediaMTX, which never go in git) and pushes it with `-p`.
 #
 # No secret here. Services are bound: ag-rabbit (p.rabbitmq), ag-vlm (GenAI ai-models, Gemma 4),
 # ag-greenplum (user-provided, deploy/cf/create_ups.py from .env). TRITON_URL is set with `cf set-env`
 # (push.py --triton host:8001) because the inference host is site-specific.
 #
-# ag-vision is two apps while the cameras are MEVA loops: the seven files (about 1 GB) do not fit one app
-# package, and cam6/cam7 must start in the same process so a person crossing between them arrives on time.
-# With real RTSP cameras this becomes one app, one instance per camera (CF_INSTANCE_INDEX).
-# Only ag-console has a public route; the vision apps answer on apps.internal (network policy from push.py).
+# The cameras: ag-cams plays the MEVA loops as RTSP cameras (all from one instant, so cam6/cam7 stay in step),
+# and ag-vision reads them exactly as it reads a real camera: one instance per camera, the instance index
+# picks the camera in cameras.yaml order. A real camera is one more cameras.yaml entry and one more instance.
+# Only ag-console has a public route; the others answer on apps.internal (network policies from push.py).
 applications:
-  - name: ag-vision
-    memory: 2G
-    disk_quota: 2G
+  - name: ag-cams
+    memory: 1G
+    disk_quota: 3G  # the seven loops are about 1 GB, plus the droplet
     instances: 1
+    buildpacks: [python_buildpack]
+    command: python cams.py
+    routes:
+      - route: ag-cams.apps.internal
+    health-check-type: process
+
+  - name: ag-vision
+    memory: 768M
+    disk_quota: 1G
+    instances: 7  # one per camera in cameras.yaml; an instance past the last camera serves none
     buildpacks: [python_buildpack]
     command: python -m uvicorn ag_vision.app:app --host 0.0.0.0 --port $PORT
     routes:
@@ -24,28 +34,7 @@ applications:
     timeout: 300  # TensorRT builds its engines during the warm-up when Triton is new
     services: [ag-rabbit]
     env:
-      AG_SOURCE: file
-      AG_FOOTAGE_DIR: /home/vcap/app/footage
-      AG_CAMERAS: cam1,cam2,cam3,cam4,cam5
-      AG_FPS: 10
-      AG_SITE_TZ: America/New_York
-
-  - name: ag-vision-handoff
-    memory: 2G
-    disk_quota: 2G
-    instances: 1
-    buildpacks: [python_buildpack]
-    command: python -m uvicorn ag_vision.app:app --host 0.0.0.0 --port $PORT
-    routes:
-      - route: ag-vision-handoff.apps.internal
-    health-check-type: http
-    health-check-http-endpoint: /health
-    timeout: 300
-    services: [ag-rabbit]
-    env:
-      AG_SOURCE: file
-      AG_FOOTAGE_DIR: /home/vcap/app/footage
-      AG_CAMERAS: cam6,cam7
+      AG_SOURCE: rtsp
       AG_FPS: 10
       AG_SITE_TZ: America/New_York
 
@@ -61,7 +50,8 @@ applications:
     health-check-http-endpoint: /api/config
     services: [ag-rabbit, ag-greenplum, ag-vlm]
     env:
-      AG_VISION_URL: http://ag-vision.apps.internal:8080,http://ag-vision-handoff.apps.internal:8080
+      # one name for every ag-vision instance: the console polls each address it resolves to
+      AG_VISION_URL: http://ag-vision.apps.internal:8080
       AG_SITE_TZ: America/New_York
 
   # The SCDF jdbc-sink stand-in: the same streams into the same tables, until stream/ exists.

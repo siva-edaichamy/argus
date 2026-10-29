@@ -93,9 +93,14 @@ def _flag(v) -> bool | None:
 
 
 def _selected(all_cams: list[Camera]) -> list[Camera]:
-    """AG_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index."""
+    """AG_CAMERAS=cam1,cam3 | all (dev default). On CF each instance takes one camera by index; an instance
+    past the last camera serves none (two instances on one camera would raise every alarm twice)."""
     if "CF_INSTANCE_INDEX" in os.environ and "AG_CAMERAS" not in os.environ:
-        return [all_cams[int(os.environ["CF_INSTANCE_INDEX"]) % len(all_cams)]]
+        i = int(os.environ["CF_INSTANCE_INDEX"])
+        if i >= len(all_cams):
+            logging.getLogger(__name__).warning("instance %d: only %d cameras, serving none", i, len(all_cams))
+            return []
+        return [all_cams[i]]
     want = os.environ.get("AG_CAMERAS", "all")
     return all_cams if want == "all" else [c for c in all_cams if c.id in want.split(",")]
 

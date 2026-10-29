@@ -80,7 +80,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 
 | Piece | Runs on | Status |
 |---|---|---|
-| ag-vision, ag-console, devsink | Tanzu Platform, space `argus` (since 2026-10-29): `ag-vision` (cam1–5), `ag-vision-handoff` (cam6–7), `ag-console`, `ag-devsink`; console at `https://argus.apps.tpcf.vmwaretag.net`. The workstation (`uvicorn`) still works for development; never run both at once, or every event arrives twice | live |
+| ag-vision, ag-console, devsink | Tanzu Platform, space `argus` (since 2026-10-29): `ag-cams` (the MEVA loops as RTSP cameras), `ag-vision` (one instance per camera), `ag-console`, `ag-devsink`; console at `https://argus.apps.tpcf.vmwaretag.net`. The workstation (`uvicorn`) still works for development; never run both at once, or every event arrives twice | live |
 | Triton (RF-DETR) | WSL Ubuntu + Docker on the workstation's RTX 5070 Ti | target: Private AI Foundation / A100 |
 | RabbitMQ 4.2.11 | the foundation (`p.rabbitmq`, `ag-rabbit`): bound on CF, reached by IP from the workstation | live |
 | Greenplum 7.7, database `terriwatch` | external; on CF the user-provided service `ag-greenplum` (`deploy/cf/create_ups.py`, as `tw_app`) | live |
@@ -101,7 +101,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent. `db/bootstrap.py` creates the database, roles and schemas on a new cluster (superuser, once; never DROPs) |
 | `inference/` | Triton model configs (`rfdetr`, `osnet_ain`) and export tools. Weights live in `%LOCALAPPDATA%\argus\models` |
 | `deploy/local/` | Triton in WSL, MediaMTX RTSP test, `rtsp_publish.py` (loops a file into RTSP) |
-| `deploy/cf/` | `manifest.yml` (four apps), `push.py` (builds each bundle in `%LOCALAPPDATA%\argus\cf` and pushes it), `create_ups.py` (`ag-greenplum` from `.env`), `rabbit_policy.py` (stream size caps), service creation and the space rename (run only with the user's OK) |
+| `deploy/cf/` | `manifest.yml` (four apps), `ag_cams/` (MediaMTX plus `rtsp_publish.py`: the loops as RTSP cameras), `push.py` (builds each bundle in `%LOCALAPPDATA%\argus\cf` and pushes it), `create_ups.py` (`ag-greenplum` from `.env`), `rabbit_policy.py` (stream size caps), service creation and the space rename (run only with the user's OK) |
 | `eval/` | MEVA fetch, load tests, prefilter check, re-ID research and bake-off |
 | `docs/provenance.md` | Every model, dataset and dependency, with origin and licence |
 | `stream/` | *Not yet created.* The SCDF Java processors and the `argus.stream` definition go here |
@@ -318,10 +318,12 @@ Re-ID model, once: `$VENV/reid/Scripts/python inference/tools/add_reid_preproces
 Alarm clips need, once: the PXF extension in `terriwatch` with `GRANT SELECT, INSERT ON PROTOCOL pxf TO tw_owner` (done on the dev cluster; `db/bootstrap.py` does it on a new one), and the HDFS directory owned by the PXF service user (an HDFS admin: `hdfs dfs -mkdir -p /argus-lake/clips && hdfs dfs -chown fusion:hadoop /argus-lake /argus-lake/clips`).
 
 **On Tanzu Platform** (space `argus`, org `demos`): `python deploy/cf/push.py [app ...]`.
-- It builds each bundle outside git: the code, `requirements.txt` from `uv.lock` with every Linux wheel in `vendor/`, and for the vision apps their cameras' MEVA loops. `cf push` then skips files the platform already holds.
-- ag-vision runs as two apps while the cameras are loops. The seven files are about 1 GB, too big for one package, and cam6 and cam7 must start in one process to stay in sync. With real RTSP cameras it becomes one app with one instance per camera.
-- The vision apps have no public route. The console reaches them on `apps.internal:8080`; `push.py` adds the network policies. `AG_VISION_URL` lists both, and the console learns from `/cams` which app serves each camera.
-- Triton: `python deploy/cf/push.py --triton HOST:8001` sets `TRITON_URL` on both vision apps and restarts them. Without it the wall plays, but nothing is detected.
+- It builds each bundle outside git: the code, and `requirements.txt` from `uv.lock` with every Linux wheel in `vendor/`. `cf push` then skips files the platform already holds.
+- **ag-cams** plays the seven MEVA loops as RTSP cameras on `ag-cams.apps.internal:8554`: MediaMTX plus `rtsp_publish.py`, all loops from one instant so cam6 and cam7 stay in step. If any loop or MediaMTX stops, the app exits and the platform restarts them together. The loops (about 1 GB) go up in rounds, see Gotchas.
+- **ag-vision** reads them exactly as it reads a real camera (`AG_SOURCE=rtsp`, the `rtsp:` URLs in `cameras.yaml`). One instance per camera: the instance index picks the camera in `cameras.yaml` order, and an instance past the last camera serves none. A new camera is one `cameras.yaml` entry and `cf scale ag-vision -i N`.
+- A reader joining an RTSP loop waits up to one keyframe interval (16 s in the MEVA loops) for its first frame.
+- Only the console has a public route. `AG_VISION_URL=http://ag-vision.apps.internal:8080` names every instance: the console polls each address the name resolves to and learns from `/cams` which instance serves each camera. `push.py` adds the network policies (console → ag-vision 8080, ag-vision → ag-cams 8554).
+- Triton: `python deploy/cf/push.py --triton HOST:8001` sets `TRITON_URL` on ag-vision and restarts it, one instance at a time. Without it the wall plays, but nothing is detected.
 
 Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP_ROOT`, `AG_PXF_SERVER`, `AG_DWELL_S`, `AG_SITE_TZ`, `AG_CAMERAS=cam1,cam3`, `AG_SOURCE=file|rtsp`, `AG_JPEG_QUALITY`, `AG_REID=on|off`, `AG_REID_MIN_H`, `AG_REID_THRESHOLD`, `AG_REID_MARGIN`, `AG_BRIEF_EVERY_S`.
 
@@ -339,7 +341,7 @@ Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP
 - **ag-vision replays the last zone config at startup.** After renaming a camera ID, re-publish the config before starting ag-vision, or old zones land on the new ID.
 - **OneDrive locks files mid-write.** Keep venvs, footage and weights in `%LOCALAPPDATA%`.
 - **The foundation has no internet.** Staging hung on pypi.org. `push.py` downloads cp312 manylinux wheels into each bundle's `vendor/`, and the buildpack installs offline.
-- **The foundation's load balancer (NSX ALB) cuts off a `cf push` upload after about 500 MB** with a 503 page: a 609 MB ag-vision push died at 82%. The platform keeps files it has received, so `push.py` uploads a vision app in rounds of at most 300 MB of new video (`--no-start`), then pushes the whole app. Uploads from the workstation run at about 0.5 MB/s.
+- **The foundation's load balancer (NSX ALB) cuts off a `cf push` upload after about 500 MB** with a 503 page: a 609 MB ag-vision push died at 82%. The platform keeps files it has received, so `push.py` uploads ag-cams in rounds of at most 300 MB of new video (`--no-start`), then pushes the whole app. Uploads from the workstation run at about 0.5 MB/s.
 - **`shutil.copytree` keeps OneDrive's read-only folder attribute**, and Windows then refuses to delete the copy. `push.py` clears it before removing.
 - **In shell heredocs, backticks break bash.** Put patch scripts in a file first. With `grep`/`tee` in a pipe, use `--line-buffered`, or the results only show at the end.
 - **pg8000 sends a `bytes` parameter about 6x slower than text of the same size** (3 MB: 50 s vs 8 s over the dev VPN, which itself manages about 0.4 MB/s up). Send large binaries as base64 text and `decode(..., 'base64')` in SQL. A client timeout does not cancel the insert: the row may still land.

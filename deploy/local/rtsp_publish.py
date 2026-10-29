@@ -1,4 +1,4 @@
-"""Loop a video file into an RTSP server in real time: a stand-in camera for testing (dev only).
+"""Loop a video file into an RTSP server in real time: a stand-in camera (dev test, and ag-cams on CF).
 
     python deploy/local/rtsp_publish.py <file.mp4> rtsp://user:pass@127.0.0.1:8554/cam8
 
@@ -24,14 +24,16 @@ import time
 import av
 
 
-def main(src: str, url: str) -> None:
+def publish(src: str, url: str, t0: float | None = None) -> None:
+    """`t0` (time.monotonic()) is the instant the loop's first frame is due: loops cut to the same seconds
+    and given the same t0 stay in step, like cam6 and cam7."""
     out = av.open(url, "w", format="rtsp", options={"rtsp_transport": "tcp"})
     with av.open(src) as probe:
         vin = probe.streams.video[0]
         vout = out.add_stream_from_template(vin)
         tb = vin.time_base
     print(f"publishing {src} -> {re.sub(r'//[^/@]+@', '//***@', url)}", flush=True)
-    offset, t0, loop = 0, time.monotonic(), 0
+    offset, t0, loop = 0, time.monotonic() if t0 is None else t0, 0
     try:
         while True:
             last = 0
@@ -55,4 +57,4 @@ def main(src: str, url: str) -> None:
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2])
+    publish(sys.argv[1], sys.argv[2])

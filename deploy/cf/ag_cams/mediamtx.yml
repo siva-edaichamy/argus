@@ -1,0 +1,27 @@
+# ag-cams: RTSP over TCP on 8554, nothing else. Publishing only from inside the container (cams.py);
+# reading from anywhere that can reach the port, which on the platform is only apps with a network policy
+# to ag-cams:8554 (ag-vision). The loops are public MEVA footage, so reads need no password.
+logLevel: info
+rtsp: true
+rtspAddress: :8554
+rtspTransports: [tcp]
+rtmp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
+api: false
+metrics: false
+pprof: false
+playback: false
+authInternalUsers:
+  - user: any
+    ips: ["127.0.0.1"]
+    permissions:
+      - action: publish
+  - user: any
+    ips: []
+    permissions:
+      - action: read
+paths:
+  all_others:
