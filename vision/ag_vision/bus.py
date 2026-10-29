@@ -61,6 +61,12 @@ class Publisher:
         while True:
             try:
                 conn = pika.BlockingConnection(pika.URLParameters(self._uri))
+                # A broker in a resource alarm (disk, memory) blocks publishers: basic_publish then waits
+                # forever without an error, and no event leaves. Say so in the log (it cost an afternoon).
+                conn.add_on_connection_blocked_callback(
+                    lambda _c, frame: log.error("RabbitMQ is blocking publishers (%s): events are held back",
+                                                getattr(frame.method, "reason", "resource alarm")))
+                conn.add_on_connection_unblocked_callback(lambda _c, _f: log.warning("RabbitMQ unblocked publishers"))
                 ch = conn.channel()
                 declare(ch)
                 ch.confirm_delivery()

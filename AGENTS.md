@@ -101,7 +101,7 @@ Cameras (RTSP) ─▶ Tanzu Platform ──────────────�
 | `db/schema/*.sql` | Greenplum DDL, applied by `db/apply.py` as `tw_owner`. Every file is idempotent. `db/bootstrap.py` creates the database, roles and schemas on a new cluster (superuser, once; never DROPs) |
 | `inference/` | Triton model configs (`rfdetr`, `osnet_ain`) and export tools. Weights live in `%LOCALAPPDATA%\argus\models` |
 | `deploy/local/` | Triton in WSL, MediaMTX RTSP test, `rtsp_publish.py` (loops a file into RTSP) |
-| `deploy/cf/` | `manifest.yml` (four apps), `push.py` (builds each bundle in `%LOCALAPPDATA%\argus\cf` and pushes it), `create_ups.py` (`ag-greenplum` from `.env`), service creation and the space rename (run only with the user's OK) |
+| `deploy/cf/` | `manifest.yml` (four apps), `push.py` (builds each bundle in `%LOCALAPPDATA%\argus\cf` and pushes it), `create_ups.py` (`ag-greenplum` from `.env`), `rabbit_policy.py` (stream size caps), service creation and the space rename (run only with the user's OK) |
 | `eval/` | MEVA fetch, load tests, prefilter check, re-ID research and bake-off |
 | `docs/provenance.md` | Every model, dataset and dependency, with origin and licence |
 | `stream/` | *Not yet created.* The SCDF Java processors and the `argus.stream` definition go here |
@@ -327,6 +327,7 @@ Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP
 
 ## Gotchas (each one cost real time)
 
+- **A full broker stops every alarm without an error.** The streams kept 7 days of events with crops (552k messages on 2026-10-29). RabbitMQ raised a resource alarm and blocked publishers, and ag-vision's publishes hung: people were tracked but no zone event left. The streams are now capped at 2 GB each by the policy `ag-stream-retention` (`deploy/cf/rabbit_policy.py`; a queue's arguments can't change after it is declared). ag-vision logs an error when the broker blocks it. To check: `rabbit_policy.py --show`.
 - **WSL stops its VM when no session is open**, and Triton goes with it. Keep `wsl -d Ubuntu -- sleep infinity` running.
 - **After the Triton container is replaced, Windows → WSL forwarding of port 8001 can go stale**: HTTP on 8000 answers, gRPC on 8001 connects but never replies. `wsl --shutdown`, then start the keep-alive again; Docker and `ag-triton` come back on their own.
 - **Triton exits if any model fails to load**, detection included. `run_triton.sh` passes `--exit-on-error=false`, so a broken re-ID model leaves detection running. Check `curl -X POST localhost:8000/v2/repository/index`.
