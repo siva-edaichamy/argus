@@ -326,8 +326,36 @@ function renderSystem() {
   chip.classList.toggle("bad", problems.length > 0);
   $("span", chip).textContent = problems[0] || "";
   chip.title = `${live}/${n} cameras live · person detector ${det} per frame · event bus ${S.system.bus ? "connected" : "offline"}\nClick for how it works`;
+  renderHub();
 }
 $("#chip-sys").onclick = () => setView("stack");
+
+/* ---------- a site of a fleet: its link to the operations centre ---------- */
+let SITE = null;  // from /api/config; null in a single deployment
+function renderHub() {
+  const el = $("#hublink"), h = S.hub;
+  el.hidden = !h;
+  if (!h) return;
+  const up = h.link === "up", wait = h.backlog ? ` · ${h.backlog} waiting to send` : "";
+  const mins = h.down_for_s >= 60 ? ` ${Math.round(h.down_for_s / 60)} min` : h.down_for_s ? ` ${h.down_for_s} s` : "";
+  el.classList.toggle("down", !up);
+  $(".hl-text", el).textContent = up ? "Operations centre linked" + wait
+    : (h.link === "down" ? "Link to operations centre down" : "Operations centre unreachable") + mins + wait;
+  el.title = up ? "Events reach the operations centre as they happen. Alarms here never wait for it."
+    : "Alarms, triage and following carry on here. Events wait at this site and are sent, alarms first, when the link returns.";
+  const btn = $("#hublink-btn");
+  btn.textContent = h.simulated_outage ? "Restore link" : "Cut link (demo)";
+  btn.title = h.simulated_outage ? "Restore the site's WAN link" : "Simulate losing the site's WAN link";
+}
+$("#hublink-btn").onclick = async () => {
+  const b = $("#hublink-btn");
+  b.disabled = true;
+  try {
+    const r = await fetch("/api/hublink", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ up: !!S.hub?.simulated_outage }) });
+    if (r.ok) { const st = await r.json(); S.hub = { ...S.hub, ...st }; renderHub(); }
+  } finally { b.disabled = false; }
+};
 $("#openpill").onclick = () => setView("console");
 
 function tileState(t, cam) {
@@ -698,7 +726,11 @@ function apply(next) {
 }
 
 async function start() {
-  try { const c = await (await fetch("/api/config")).json(); VISION = c.vision_url.replace(/\/$/, ""); TRIAGE_ON = !!c.triage; } catch {}
+  try { const c = await (await fetch("/api/config")).json(); VISION = c.vision_url.replace(/\/$/, ""); TRIAGE_ON = !!c.triage; SITE = c.site || null; } catch {}
+  if (SITE) {  // name the site, so two site consoles side by side can't be confused
+    $(".brand .sub").textContent = SITE.name;
+    document.title = `Argus · ${SITE.name}`;
+  }
   setView(store.get("ag-view", "console"));
   try { apply(await (await fetch("/api/state")).json()); } catch {}
   const es = new EventSource("/api/stream");

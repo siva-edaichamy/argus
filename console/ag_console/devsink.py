@@ -79,10 +79,11 @@ class ZoneEvents(Target):
         self.buf.append({"event_id": ev["event_id"], "cam_id": ev["cam_id"], "track_id": ev["track_id"],
                          "event_type": ev["event_type"], "zone_id": ev.get("zone_id"),
                          "observed_at": ev["observed_at"], "box_h_px": ev.get("box_h_px"),
-                         "score": ev.get("score"), "payload": json.dumps(ev)})
+                         "score": ev.get("score"), "payload": json.dumps(ev), "site_id": ev.get("site_id")})
 
     def flush(self) -> None:
-        cols = ["event_id", "cam_id", "track_id", "event_type", "zone_id", "observed_at", "box_h_px", "score", "payload"]
+        cols = ["event_id", "cam_id", "track_id", "event_type", "zone_id", "observed_at", "box_h_px", "score", "payload",
+                "site_id"]
         vals, params = _values(self.buf, cols, {"observed_at": "timestamptz", "box_h_px": "real", "score": "real",
                                                 "payload": "jsonb"})
         with pool.conn() as c:
@@ -95,11 +96,12 @@ class Tracks(Target):
 
     def add(self, t: dict) -> None:
         self.buf.append({k: t.get(k) for k in ("track_id", "cam_id", "cam_name", "mode", "first_seen", "last_seen",
-                                               "max_box_h_px", "hits")} | {"zones": t.get("zones") or []})
+                                               "max_box_h_px", "hits", "site_id")} | {"zones": t.get("zones") or []})
 
     def flush(self) -> None:
         rows = list({r["track_id"]: r for r in self.buf}.values())  # one row per key per statement
-        cols = ["track_id", "cam_id", "cam_name", "mode", "first_seen", "last_seen", "max_box_h_px", "hits", "zones"]
+        cols = ["track_id", "cam_id", "cam_name", "mode", "first_seen", "last_seen", "max_box_h_px", "hits", "zones",
+                "site_id"]
         vals, params = _values(rows, cols, {"first_seen": "timestamptz", "last_seen": "timestamptz",
                                             "max_box_h_px": "real", "hits": "int", "zones": "text[]"})
         with pool.conn() as c:
@@ -110,7 +112,7 @@ class Tracks(Target):
 
 class Handoffs(Target):
     COLS = ["handoff_id", "from_track", "from_cam", "to_track", "to_cam", "left_at", "arrived_at", "walk_s",
-            "similarity", "runner_up", "candidates", "linked_at"]
+            "similarity", "runner_up", "candidates", "linked_at", "site_id"]
 
     def __init__(self):
         super().__init__("ag.handoffs", "SELECT max(linked_at) AS ts FROM ag_silver.handoff",
@@ -147,16 +149,17 @@ class AlarmEvents(Target):
                          "zones": a.get("zones") or [], "people": a.get("people"), "score": a.get("score"),
                          "state": a["state"], "raised_at": a["raised_at"], "published_at": a.get("published_at"),
                          "acked_at": a.get("acked_at"), "acked_by": a.get("acked_by"), "cleared_at": a.get("cleared_at"),
-                         "incident_id": a.get("incident_id") or a["alarm_id"]})
+                         "incident_id": a.get("incident_id") or a["alarm_id"], "site_id": rec.get("site_id")})
         if rec["action"] != "updated":  # the audit trail records decisions, not head-count changes
             self.audit.append({"audit_id": rec["audit_id"], "alarm_id": a["alarm_id"], "action": rec["action"],
-                               "actor": rec["actor"], "at": rec["at"], "detail": json.dumps(a)})
+                               "actor": rec["actor"], "at": rec["at"], "detail": json.dumps(a),
+                               "site_id": rec.get("site_id")})
 
     def flush(self) -> None:
         if self.buf:
             rows = list({r["alarm_id"]: r for r in self.buf}.values())
             cols = ["alarm_id", "track_id", "cam_id", "cam_name", "zone_id", "zones", "people", "score", "state",
-                    "raised_at", "published_at", "acked_at", "acked_by", "cleared_at", "incident_id"]
+                    "raised_at", "published_at", "acked_at", "acked_by", "cleared_at", "incident_id", "site_id"]
             ts = {c: "timestamptz" for c in ("raised_at", "published_at", "acked_at", "cleared_at")}
             vals, params = _values(rows, cols, ts | {"zones": "text[]", "people": "int", "score": "real"})
             upd = ", ".join(f"{c} = excluded.{c}" for c in cols[3:])
@@ -164,7 +167,7 @@ class AlarmEvents(Target):
                 c.run(f"INSERT INTO ag_silver.alarm ({', '.join(cols)}) VALUES {vals} "
                       f"ON CONFLICT (alarm_id) DO UPDATE SET {upd}", **params)
         if self.audit:
-            cols = ["audit_id", "alarm_id", "action", "actor", "at", "detail"]
+            cols = ["audit_id", "alarm_id", "action", "actor", "at", "detail", "site_id"]
             vals, params = _values(self.audit, cols, {"at": "timestamptz", "detail": "jsonb"})
             with pool.conn() as c:
                 c.run(f"INSERT INTO ag_silver.alarm_audit ({', '.join(cols)}) VALUES {vals}", **params)

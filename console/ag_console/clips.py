@@ -51,9 +51,11 @@ STORE_TIMEOUT_S = 300  # one clip's upload; a site LAN takes a second, the dev V
 
 
 class ClipKeeper(threading.Thread):
-    def __init__(self, book, vision_for: Callable[[str], str], triage_on: Callable[[], bool]):
+    def __init__(self, book, vision_for: Callable[[str], str], triage_on: Callable[[], bool],
+                 link_up: Callable[[], bool] = lambda: True):
         super().__init__(name="clips", daemon=True)
         self.book, self.vision_for, self.triage_on = book, vision_for, triage_on  # cam -> ag-vision base URL
+        self.link_up = link_up  # a site's link to the hub: the lake is there, so uploads wait for it
         self._held: dict[str, dict] = {}    # alarm_id -> {"data", "start", "end", "at"}
         self._done: set[str] = set()        # stored, dropped or missed: never looked at again
         self._cache: OrderedDict[str, bytes] = OrderedDict()
@@ -140,7 +142,10 @@ class ClipKeeper(threading.Thread):
 
     def _uploader(self) -> None:
         while True:
-            self._store(*self._uploads.get())
+            item = self._uploads.get()
+            while not self.link_up():  # held in memory until the link returns; the cut is already done
+                time.sleep(2)
+            self._store(*item)
 
     @property
     def uploading(self) -> int:

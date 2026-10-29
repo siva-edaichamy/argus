@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import threading
 
 import pika
 
 log = logging.getLogger(__name__)
+SITE_ID = os.environ.get("AG_SITE_ID", "")  # empty: a single deployment with no hub
 EXCHANGE = "ag.events"
 REID_ARGS = {"x-message-ttl": 120_000, "x-max-length": 2_000}  # must match ag_console.feeds
 
@@ -51,6 +53,8 @@ class Publisher:
             log.warning("no RabbitMQ configured (AG_RABBIT_URI / VCAP_SERVICES); events are dropped")
 
     def publish(self, routing_key: str, body: dict) -> None:
+        if SITE_ID:  # hub and spoke: the hub keeps every site's record, so each message says where it came from
+            body.setdefault("site_id", SITE_ID)
         if self._uri:
             try:
                 self._q.put_nowait((routing_key, body))

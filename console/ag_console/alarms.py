@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import itertools
+import os
 import queue
 import threading
 import uuid
@@ -23,6 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+SITE_ID = os.environ.get("AG_SITE_ID", "")
 LINKS_KEEP = 500  # handoffs remembered for arrivals that enter a zone later
 TRACK_TTL_S = 300  # an `exit` lost in transit (e.g. ag-vision restart) must not keep a camera lit forever
 
@@ -119,7 +121,8 @@ class AlarmBook:
             a = self._alarms.get(self._open.get(cam, ""))
             if ev["event_type"] == "enter":
                 if a is None:
-                    a = Alarm(f"A-{now:%y%m%d-%H%M%S}-{next(self._seq):03d}", cam, ev["cam_name"], ev["mode"],
+                    site = f"{SITE_ID}-" if SITE_ID else ""  # two sites must never mint the same alarm id
+                    a = Alarm(f"A-{site}{now:%y%m%d-%H%M%S}-{next(self._seq):03d}", cam, ev["cam_name"], ev["mode"],
                               raised_at=_ts(ev["observed_at"]), received_at=now, first_track=track)
                     a.audit.append({"at": now.isoformat(), "action": "RAISED", "by": "system",
                                     "note": f"person in {ev['zone_name']}"})

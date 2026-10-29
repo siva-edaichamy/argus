@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argus · Operations centre</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z' fill='%23E0B624'/%3E%3Cpath d='M7.5 15.5c2.3-3.6 5.2-5.4 8.5-5.4s6.2 1.8 8.5 5.4c-2.3 3.6-5.2 5.4-8.5 5.4s-6.2-1.8-8.5-5.4z' fill='%230A2240'/%3E%3Ccircle cx='16' cy='15.5' r='2.9' fill='%23E0B624'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="hub.css">
+</head>
+<body>
+<div class="ground"></div>
+<header class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" class="mark" aria-hidden="true">
+      <path d="M16 2 4 7v8c0 7 5 12.5 12 15 7-2.5 12-8 12-15V7z" />
+      <path class="eye" d="M7.5 15.5c2.3-3.6 5.2-5.4 8.5-5.4s6.2 1.8 8.5 5.4c-2.3 3.6-5.2 5.4-8.5 5.4s-6.2-1.8-8.5-5.4z" />
+      <circle class="pupil" cx="16" cy="15.5" r="2.9" />
+    </svg>
+    <div>
+      <div class="name">Argus <span class="demo-tag" title="Two sites play recorded MEVA footage; the others are simulated and say so.">Demo</span></div>
+      <div class="sub">Operations centre · every site</div>
+    </div>
+  </div>
+  <div class="pills" id="pills"></div>
+  <nav class="seg" role="tablist" aria-label="View">
+    <button role="tab" data-view="fleet">Fleet</button>
+    <button role="tab" data-view="alarms">Alarms</button>
+    <button role="tab" data-view="metrics">Metrics</button>
+    <button role="tab" data-view="manage">Management</button>
+  </nav>
+</header>
+
+<main>
+  <section id="fleet" class="view">
+    <p class="lede">Each site raises and handles its own alarms, with or without this link. This view shows what
+      each site last reported: its link, cameras, open alarms and the release it runs.</p>
+    <div class="grid" id="site-grid"></div>
+  </section>
+
+  <section id="alarms" class="view" hidden>
+    <div class="toolbar">
+      <label><input type="checkbox" id="open-only" checked> Open alarms only</label>
+      <span class="muted" id="alarm-note"></span>
+    </div>
+    <div class="card"><table class="tbl" id="alarm-table"></table></div>
+  </section>
+
+  <section id="metrics" class="view" hidden>
+    <div class="toolbar">
+      <div class="seg small" id="window">
+        <button data-h="6">6 h</button><button data-h="24">24 h</button><button data-h="168">7 days</button>
+      </div>
+      <span class="muted">Alarms come from the real sites only; simulated sites send heartbeats and nothing else.</span>
+    </div>
+    <div class="cards2">
+      <div class="card"><h3>Alarms per hour, by site</h3><div id="m-hourly"></div></div>
+      <div class="card"><h3>Response, by site</h3><table class="tbl" id="m-response"></table></div>
+      <div class="card"><h3>Triage priority mix</h3><div id="m-triage"></div></div>
+      <div class="card"><h3>Link uptime</h3><div id="m-uptime"></div>
+        <p class="note">Share of minutes with a heartbeat, since the site was first heard in this window.</p></div>
+    </div>
+  </section>
+
+  <section id="manage" class="view" hidden>
+    <div class="cards2">
+      <div class="card">
+        <h3>Release rings</h3>
+        <p class="note">A release goes to canary first, then early, then broad. Sites pull their ring's release
+          when their link allows; nothing is pushed into a site.</p>
+        <table class="tbl" id="rings"></table>
+        <datalist id="versions"></datalist>
+      </div>
+      <div class="card">
+        <h3>Change log</h3>
+        <table class="tbl" id="audit"></table>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Sites</h3>
+      <p class="note">The two real sites report the release they run; in this demo a release is applied to them by
+        hand. Simulated sites take their ring's release a few minutes after it is set.</p>
+      <table class="tbl" id="site-settings"></table>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" hidden></div>
+<script src="hub.js"></script>
+</body>
+</html>

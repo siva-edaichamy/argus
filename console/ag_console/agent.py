@@ -238,9 +238,11 @@ class Briefing(threading.Thread):
     older than AG_BRIEF_EVERY_S (300 s), or at once on refresh. Read-only, off the alarm path, one at a time.
     """
 
-    def __init__(self, agent: "Agent", cams: Callable[[], list[dict]], every_s: float | None = None):
+    def __init__(self, agent: "Agent", cams: Callable[[], list[dict]], every_s: float | None = None,
+                 hub_ok: Callable[[], bool] = lambda: True):
         super().__init__(name="briefing", daemon=True)
         self.agent, self.cams = agent, cams
+        self.hub_ok = hub_ok  # a site's link to the operations centre, where the record and the model are
         self.every_s = every_s or float(os.environ.get("AG_BRIEF_EVERY_S", "300"))
         self._want = threading.Event()
         self.text: str | None = None
@@ -269,24 +271,26 @@ class Briefing(threading.Thread):
         live = self.agent.live()
         names = {c["cam_id"]: c["name"] for c in live["cameras"]}
         open_ = live["open_alarms"]
-        s = dash.summary(60)
-        per_cam = sorted(s["cameras"], key=lambda c: -(c.get("zone_entries") or 0))
-        busiest = per_cam[0] if per_cam and per_cam[0].get("zone_entries") else None
-        hand = dash.handoffs(60)["by_route"]
-        # the same split as the Alarms pane: Routine folds away, everything else (untriaged too) needs review
         review = [a for a in open_ if a.get("triage") != "Routine"]
-        return {
+        now = {
             "alarms_open_now": len(open_),
             "alarms_needing_review_now": [f"{a['cam_id']} ({a['cam_name']})" + (f", {a['triage']}" if a.get("triage") else "")
                                           for a in review],
             "routine_alarms_open_now": len(open_) - len(review),
             "alarms_waiting_for_acknowledgement": [f"{a['cam_id']} ({a['cam_name']})" for a in open_ if a["state"] == "NEW"],
             "people_in_a_zone_now": [f"{a['cam_id']} ({a['cam_name']})" for a in open_ if a.get("inside")],
+            "cameras_not_live": [f"{c['cam_id']} ({c['name']})" for c in live["cameras"] if c["state"] != "live"],
+        }
+        s = dash.summary(60)
+        per_cam = sorted(s["cameras"], key=lambda c: -(c.get("zone_entries") or 0))
+        busiest = per_cam[0] if per_cam and per_cam[0].get("zone_entries") else None
+        hand = dash.handoffs(60)["by_route"]
+        # the same split as the Alarms pane: Routine folds away, everything else (untriaged too) needs review
+        return now | {
             "last_hour": {"zone_entries": s["totals"].get("zone_entries"), "alarms_raised": s["totals"].get("alarms"),
                           "people_seen": s["totals"].get("people_seen")},
             "busiest_camera_last_hour": busiest and {"camera": f"{busiest['cam_id']} ({busiest['cam_name']})",
                                                      "zone_entries": busiest["zone_entries"]},
-            "cameras_not_live": [f"{c['cam_id']} ({c['name']})" for c in live["cameras"] if c["state"] != "live"],
             "possible_handoffs_last_hour": [{"from": f"{h['from_cam']} ({names.get(h['from_cam'], h['from_cam'])})",
                                              "to": f"{h['to_cam']} ({names.get(h['to_cam'], h['to_cam'])})",
                                              "count": h["handoffs"]} for h in hand],
@@ -296,6 +300,9 @@ class Briefing(threading.Thread):
         while True:
             self._want.wait()
             self._want.clear()
+            if not self.hub_ok():  # keep the last briefing; the card says why there is no new one
+                self.error, self.at = "The language model is at the operations centre, and this site's link to it is down. The briefing resumes when it returns.", datetime.now(UTC)
+                continue
             self.busy = True
             try:
                 t0, facts_at = time.perf_counter(), datetime.now(UTC)

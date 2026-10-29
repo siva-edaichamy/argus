@@ -1,6 +1,7 @@
 """Builds each Argus app's bundle and pushes it to the targeted space (deploy/cf/manifest.yml).
 
-    python deploy/cf/push.py                         # all four apps
+    python deploy/cf/push.py                         # every app (the single deployment and the hub)
+    python deploy/cf/push.py ag-hub ag-hub-ingest ag-site-sim   # the operations centre only
     python deploy/cf/push.py ag-console              # just one (or several)
     python deploy/cf/push.py --build-only            # bundles only, no cf calls
     python deploy/cf/push.py --triton 10.0.0.5:8001  # set TRITON_URL on ag-vision and restart it
@@ -33,7 +34,7 @@ RUNTIME = f"python-{PY}.*"
 PLATFORMS = ["manylinux_2_35_x86_64", "manylinux_2_34_x86_64", "manylinux_2_28_x86_64", "manylinux_2_17_x86_64",
              "manylinux2014_x86_64", "linux_x86_64"]  # cflinuxfs4 is Ubuntu 22.04, glibc 2.35
 
-APPS = ["ag-cams", "ag-vision", "ag-console", "ag-devsink"]
+APPS = ["ag-cams", "ag-vision", "ag-console", "ag-devsink", "ag-hub", "ag-hub-ingest", "ag-site-sim"]
 ROUND_MB = 300  # new video per upload; see rounds()
 POLICIES = [("ag-console", "ag-vision", "8080"),  # frames, clips and /cams
             ("ag-vision", "ag-cams", "8554")]     # RTSP

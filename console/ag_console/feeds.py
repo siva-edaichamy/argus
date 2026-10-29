@@ -18,6 +18,7 @@ from .alarms import AlarmBook
 
 log = logging.getLogger(__name__)
 EXCHANGE = "ag.events"
+SITE_ID = os.environ.get("AG_SITE_ID", "")  # empty: a single deployment with no hub
 STREAM_ARGS = {"x-queue-type": "stream", "x-max-age": "7D"}  # must match ag-vision's declarations
 REID_ARGS = {"x-message-ttl": 120_000, "x-max-length": 2_000}  # must match ag_vision.bus
 
@@ -42,6 +43,8 @@ class Publisher(threading.Thread):
         self.uri, self._q = uri, queue.Queue(maxsize=10_000)
 
     def publish(self, routing_key: str, body: dict) -> None:
+        if SITE_ID:  # hub and spoke: each record says which site it came from
+            body.setdefault("site_id", SITE_ID)
         try:
             self._q.put_nowait((routing_key, body))
         except queue.Full:
@@ -193,3 +196,38 @@ class CameraStatus(threading.Thread):
                                                              for t in re.split(r"(\d+)", c["cam"])])
             self.reachable = bool(eps) and all(up.values())
             threading.Event().wait(self.every)
+
+
+class HubLink(threading.Thread):
+    """The site's link to the operations centre, as ag-uplink reports it (AG_UPLINK_URL). Without an uplink this
+    is a single deployment and the link is always "up". The alarm path never asks: only what lives at the hub
+    (Activity, Ask, zone editing, clip uploads) waits for it."""
+
+    def __init__(self, url: str):
+        super().__init__(name="hublink", daemon=True)
+        self.url = url.rstrip("/")
+        self.status: dict = {}
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.url)
+
+    @property
+    def up(self) -> bool:
+        return not self.url or self.status.get("link") == "up"
+
+    def set(self, up: bool) -> dict:
+        req = urllib.request.Request(self.url + "/link", data=json.dumps({"up": up}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=3) as r:
+            self.status = json.load(r)
+        return self.status
+
+    def run(self) -> None:
+        while self.url:
+            try:
+                with urllib.request.urlopen(self.url + "/status", timeout=3) as r:
+                    self.status = json.load(r)
+            except (OSError, ValueError):
+                self.status = {"link": "unknown", "error": "ag-uplink is not answering"}
+            threading.Event().wait(2)

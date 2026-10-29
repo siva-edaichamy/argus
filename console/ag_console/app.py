@@ -30,7 +30,7 @@ from .alarms import AlarmBook
 from .clips import ClipKeeper
 from .db import pool
 from .zones import Invalid, ZoneStore
-from .feeds import CameraStatus, EventConsumer, Publisher, ReidConsumer, rabbit_uri
+from .feeds import CameraStatus, EventConsumer, HubLink, Publisher, ReidConsumer, rabbit_uri
 from .follow import Follower
 from .triage import Triage
 
@@ -72,6 +72,8 @@ follower = Follower(_handoff)
 VISION_URL = os.environ.get("AG_VISION_URL", "http://127.0.0.1:8090")
 cams = CameraStatus(VISION_URL, every_s=0.5)  # drives the "person in view" highlight
 consumer: EventConsumer | None = None
+SITE = {"id": os.environ.get("AG_SITE_ID", ""), "name": os.environ.get("AG_SITE_NAME", "")}
+hublink = HubLink(os.environ.get("AG_UPLINK_URL", ""))  # a site in a hub-and-spoke fleet; empty: standalone
 
 
 zone_store = ZoneStore(lambda cfg: publisher and publisher.publish("config.zones", cfg))
@@ -103,6 +105,7 @@ def _expiry() -> None:
 async def lifespan(_: FastAPI):
     global consumer, publisher
     cams.start()
+    hublink.start()
     if uri := rabbit_uri():
         publisher = Publisher(uri)
         publisher.start()
@@ -128,6 +131,8 @@ def _state() -> dict:
     s = book.snapshot()
     s["cameras"] = cams.cams
     s["system"] = {"vision": cams.reachable, "bus": bool(consumer and consumer.connected)}
+    if hublink.configured:
+        s["hub"] = {k: hublink.status.get(k) for k in ("link", "down_for_s", "backlog", "simulated_outage")}
     return s
 
 
@@ -136,7 +141,26 @@ def config() -> dict:
     # The browser gets video from the console, never from ag-vision directly: a viewer elsewhere (ngrok,
     # a CF route) can't reach ag-vision's address, and on CF the console is the only route anyway.
     # triage: whether new-alarm pop-ups wait for it (Routine gets none) or show at once
-    return {"vision_url": "/api", "triage": triage.is_alive()}
+    return {"vision_url": "/api", "triage": triage.is_alive(), "site": SITE if SITE["id"] else None,
+            "hub_link": hublink.configured}
+
+
+@app.get("/api/hublink")
+def hub_link() -> dict:
+    if not hublink.configured:
+        raise HTTPException(404, "not a site of a fleet")
+    return hublink.status
+
+
+@app.post("/api/hublink")
+def hub_link_set(body: dict = Body(...)) -> dict:
+    """The demo's switch: cut or restore this site's WAN link (ag-uplink stops sending; nothing else changes)."""
+    if not hublink.configured:
+        raise HTTPException(404, "not a site of a fleet")
+    try:
+        return hublink.set(bool(body.get("up")))
+    except OSError as e:
+        raise HTTPException(502, f"ag-uplink did not answer: {e}")
 
 
 _frames: dict[str, tuple[float, bytes]] = {}
@@ -237,7 +261,7 @@ def _live() -> dict:
 
 
 agent = Agent(_live)
-briefing = Briefing(agent, lambda: cams.cams)
+briefing = Briefing(agent, lambda: cams.cams, hub_ok=lambda: hublink.up)
 
 
 def _zone_config() -> dict:
@@ -256,8 +280,8 @@ def _frame(cam: str) -> bytes | None:
         return None
 
 
-triage = Triage(lambda: agent.cfg, book, _zone_config, _frame)
-clips = ClipKeeper(book, cams.url_for, triage.is_alive)
+triage = Triage(lambda: agent.cfg, book, _zone_config, _frame, hub_ok=lambda: hublink.up)
+clips = ClipKeeper(book, cams.url_for, triage.is_alive, lambda: hublink.up)
 
 
 @app.get("/api/alarms/{alarm_id}/clip.mp4")
@@ -273,6 +297,9 @@ def alarm_clip(alarm_id: str) -> Response:
 def _gp():
     if not pool.configured:
         raise HTTPException(503, "Greenplum is not configured")
+    if not hublink.up:  # the record is kept at the operations centre; alarms here carry on regardless
+        raise HTTPException(503, "The site's link to the operations centre is down. Alarms here are unaffected; "
+                                 "the record is available when the link returns.")
 
 
 def _minutes(m: int) -> int:
@@ -352,6 +379,9 @@ def ask(body: dict = Body(...)) -> dict:
     q = str(body.get("question", "")).strip()
     if not q:
         raise HTTPException(400, "empty question")
+    if not hublink.up:  # the record and the language model are both at the operations centre
+        raise HTTPException(503, "Ask runs at the operations centre, and this site's link to it is down. "
+                                 "Live alarms here are unaffected.")
     try:
         return agent.ask(q, body.get("history") or [], int(body.get("tz_offset_min", 0)), cams.cams)
     except OSError as e:  # model endpoint down or slow

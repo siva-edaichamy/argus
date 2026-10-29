@@ -38,6 +38,9 @@ log = logging.getLogger(__name__)
 
 PRIORITIES = ("Routine", "Review", "Urgent")
 MAX_RUNS = 3
+LINK_RETRY_S = 15.0  # a site whose link is down asks again this often
+LINK_DOWN = ("The language model is at the operations centre, and this site's link to it is down. "
+             "Triage resumes when it returns.")
 FIRST_S, AGAIN_S = 8.0, 45.0  # first look once the stay has begun; a second look if they are still inside
 
 LOOK_PROMPT = """Image 1 is the best crop of a detection from a perimeter security camera{ir}. Image 2 is the
@@ -120,9 +123,11 @@ def _plain(text: str) -> bool:
 
 
 class Triage(threading.Thread):
-    def __init__(self, cfg: Callable[[], dict], book, zones: Callable[[], dict], frame: Callable[[str], bytes | None]):
+    def __init__(self, cfg: Callable[[], dict], book, zones: Callable[[], dict], frame: Callable[[str], bytes | None],
+                 hub_ok: Callable[[], bool] = lambda: True):
         super().__init__(name="triage", daemon=True)
         self.cfg, self.book, self.zones, self.frame = cfg, book, zones, frame
+        self.hub_ok = hub_ok  # the model runs at the operations centre: a site without its link can't ask it
         self._q: list[tuple[float, int, str]] = []  # (due, seq, alarm_id)
         self._seq = itertools.count()
         self._cv = threading.Condition()
@@ -217,6 +222,13 @@ class Triage(threading.Thread):
             return
         prev = a.get("triage") or {}
         if prev.get("runs", 0) >= MAX_RUNS:
+            return
+        if not self.hub_ok():
+            # Not a failed look: the alarm stays in Needs review (untriaged alarms are never lowered), its pop-up
+            # shows, and triage looks again once the link returns.
+            if not prev.get("priority") and prev.get("status") != "error":  # a look already made stands
+                self.book.set_triage(alarm_id, {**prev, "status": "error", "error": LINK_DOWN})
+            self.request(alarm_id, LINK_RETRY_S)
             return
         t0 = time.perf_counter()
         self.book.set_triage(alarm_id, {**prev, "status": "pending"}, emit=False)

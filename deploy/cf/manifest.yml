@@ -64,3 +64,39 @@ applications:
     no-route: true
     health-check-type: process
     services: [ag-rabbit, ag-greenplum]
+
+  # ---- the operations centre (hub and spoke). Sites run ag-vision, ag-console and ag-uplink on their own GPU
+  # box (site/run_site.py in the demo) and forward their events to ag-rabbit's ag.hub-events stream.
+  - name: ag-hub
+    memory: 512M
+    disk_quota: 1G
+    instances: 1
+    buildpacks: [python_buildpack]
+    command: python -m uvicorn ag_console.hub:app --host 0.0.0.0 --port $PORT
+    routes:
+      - route: argus-hub.apps.tpcf.vmwaretag.net
+    health-check-type: http
+    health-check-http-endpoint: /
+    services: [ag-rabbit, ag-greenplum]
+
+  # every site's events into Greenplum, resuming from ag_silver.ingest_offset; one instance only
+  - name: ag-hub-ingest
+    memory: 512M
+    disk_quota: 1G
+    instances: 1
+    buildpacks: [python_buildpack]
+    command: python -m ag_console.hubingest
+    no-route: true
+    health-check-type: process
+    services: [ag-rabbit, ag-greenplum]
+
+  # simulated sites: heartbeats only, each marked simulated (ag_console/sitesim.py)
+  - name: ag-site-sim
+    memory: 256M
+    disk_quota: 1G
+    instances: 1
+    buildpacks: [python_buildpack]
+    command: python -m ag_console.sitesim --sites 8
+    no-route: true
+    health-check-type: process
+    services: [ag-rabbit]

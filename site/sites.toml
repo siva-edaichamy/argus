@@ -1,0 +1,20 @@
+# The demo's two real sites, run on this workstation by site/run_site.py. Each is what a facility runs on its
+# own GPU box: ag-vision for its cameras, its own ag-console (alarms, triage, following), its own RabbitMQ (a
+# vhost on the site broker here), and ag-uplink to the operations centre. Camera IDs must be unique across
+# sites; the cam6/cam7 handoff pair stays together at one site.
+
+[sites.north]
+name = "North campus"
+region = "East"
+cameras = ["cam1", "cam2", "cam3", "cam4"]
+vision_port = 8090
+console_port = 8095
+uplink_port = 8097
+
+[sites.depot]
+name = "Bus depot"
+region = "East"
+cameras = ["cam5", "cam6", "cam7"]
+vision_port = 8091
+console_port = 8096
+uplink_port = 8098
