@@ -2,6 +2,7 @@
 
     python site/run_site.py rabbit                 # the site broker: RabbitMQ in WSL Docker, one vhost per site
     python site/run_site.py start [north depot]    # ag-vision, ag-console and ag-uplink per site (Ctrl+C stops)
+    python site/run_site.py reset [north depot]    # before a demo: clear open alarms, restore a cut link
     python site/run_site.py hub                    # the operations centre locally (ag-hub :8099, ag-hub-ingest,
                                                    # simulated sites); normally it runs on Tanzu Platform instead
 
@@ -14,6 +15,7 @@ Logs go to %LOCALAPPDATA%\\argus\\logs\\site-<site>-<app>.log. Stdlib only.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import socket
@@ -159,6 +161,21 @@ def step_start(names: list[str]) -> None:
     procs.wait()
 
 
+def step_reset(names: list[str]) -> None:
+    """Asks each running site console to reset (POST /api/demo/reset); the console does the work and records it."""
+    for name in names:
+        s = SITES.get(name) or sys.exit(f"  unknown site {name}: {', '.join(SITES)}")
+        req = urllib.request.Request(f"http://127.0.0.1:{s['console_port']}/api/demo/reset", data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                out = json.load(r)
+        except OSError as e:
+            print(f"  {s['name']}: console not answering ({e})")
+            continue
+        print(f"  {s['name']}: {len(out['cleared'])} open alarms cleared"
+              + ("; link restored" if out.get("link_restored") else ""))
+
+
 def step_hub() -> None:
     procs = Procs()
     procs.spawn("hub-ingest", "console", ["-m", "ag_console.hubingest"], {})
@@ -170,13 +187,15 @@ def step_hub() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["rabbit", "start", "hub"])
+    ap.add_argument("step", choices=["rabbit", "start", "reset", "hub"])
     ap.add_argument("sites", nargs="*", help=" ".join(SITES))
     a = ap.parse_args()
     if a.step == "rabbit":
         step_rabbit()
     elif a.step == "start":
         step_start(a.sites or list(SITES))
+    elif a.step == "reset":
+        step_reset(a.sites or list(SITES))
     else:
         step_hub()
 

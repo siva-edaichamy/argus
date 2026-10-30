@@ -218,7 +218,8 @@ function diagram() {
 function buildStack() {
   $("#stack").innerHTML = `
     <div class="stk-head"><div><h1>How Argus works</h1>
-      <p>Each site turns a camera frame into a security officer's alert in under a second, on its own. The data centre gathers, assesses and manages every site.</p></div></div>
+      <p>Each site turns a camera frame into a security officer's alert in under a second, on its own. The data centre gathers, assesses and manages every site.</p></div>
+      <button class="btn ghost reset" id="demo-reset" title="Before a demo: clear every open alarm here and restore a cut link. Nothing is deleted; the clears are recorded as a demo reset.">Reset demo</button></div>
     <div class="arch-wrap">${diagram()}</div>
     <div class="explain">
       <div class="panel about" id="about"></div>
@@ -264,6 +265,7 @@ function buildStack() {
     el.onclick = () => { showAbout(el.dataset.step); $("#about").scrollIntoView({ behavior: "smooth", block: "nearest" }); };
     el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showAbout(el.dataset.step); } };
   });
+  $("#demo-reset").onclick = demoReset;
   $("#tri-log").onclick = () => { openCam(null, 60); setTimeout(() => document.querySelector(".trilog")?.scrollIntoView({ behavior: "smooth" }), 900); };
   window.addEventListener("resize", fitStack);
 }
@@ -318,6 +320,29 @@ function pulse(ids) {
       el.classList.remove("pulse"); void el.getBoundingClientRect(); el.classList.add("pulse");
     }
   }, i * 260));
+}
+
+// Two steps, no browser dialog: the first click says what will happen, the second does it.
+let resetArmed = null;
+async function demoReset() {
+  const b = $("#demo-reset");
+  const open = S.alarms.filter((a) => a.state !== "CLEARED").length;
+  if (!resetArmed) {
+    b.textContent = `Clear ${open} open alarm${open === 1 ? "" : "s"}${S.hub?.simulated_outage ? " and restore the link" : ""}?`;
+    b.classList.add("armed");
+    resetArmed = setTimeout(() => { resetArmed = null; b.textContent = "Reset demo"; b.classList.remove("armed"); }, 5000);
+    return;
+  }
+  clearTimeout(resetArmed); resetArmed = null;
+  b.disabled = true;
+  try {
+    const r = await fetch("/api/demo/reset", { method: "POST" });
+    const out = r.ok ? await r.json() : null;
+    b.textContent = out ? `Done: ${out.cleared.length} cleared${out.link_restored ? ", link restored" : ""}` : "Reset failed";
+  } finally {
+    b.classList.remove("armed");
+    setTimeout(() => { b.disabled = false; b.textContent = "Reset demo"; }, 3000);
+  }
 }
 
 function renderStackLive() {

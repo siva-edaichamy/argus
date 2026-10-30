@@ -596,6 +596,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stk-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 10px; }
 .stk-head h1 { margin: 0; font-size: 26px; font-weight: 700; }
 .stk-head p { margin: 4px 0 0; color: var(--on-ground-2); font-size: 14.5px; }
+.stk-head .reset { margin-left: auto; white-space: nowrap; }
+.stk-head .reset.armed { background: var(--warn); border-color: var(--warn); color: #fff; }
 
 /* architecture diagram: a fixed 1360x900 canvas, scaled to the pane by stack.js */
 .arch-wrap { position: relative; width: 100%; max-width: 1700px; margin: 0 auto 16px; }

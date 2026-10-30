@@ -247,6 +247,33 @@ def triage_verdict(alarm_id: str, verdict: str) -> dict:
         raise HTTPException(409, str(e))
 
 
+RESET_ACTOR = "demo-reset"  # the record keeps these clears apart, so response-time metrics leave them out
+
+
+@app.post("/api/demo/reset")
+def demo_reset() -> dict:
+    """The demo's reset: clear every open alarm as `demo-reset`, restore a cut link, ask for a fresh briefing.
+    Nothing is deleted: the clears are in the audit trail like any other, and the record keeps every alarm."""
+    cleared = []
+    for a in book.snapshot()["alarms"]:
+        if a["state"] != "CLEARED":
+            try:
+                book.act(a["alarm_id"], "clear", by=RESET_ACTOR)
+                cleared.append(a["alarm_id"])
+            except (KeyError, ValueError):
+                pass  # cleared meanwhile
+    link = None
+    if hublink.configured and hublink.status.get("simulated_outage"):
+        try:
+            link = hublink.set(True)
+        except OSError as e:
+            link = {"error": f"ag-uplink did not answer: {e}"}
+    if agent.configured and pool.configured:
+        briefing.refresh()
+    log.info("demo reset: %d alarms cleared", len(cleared))
+    return {"cleared": cleared, "link_restored": bool(link and not link.get("error")), "link": link}
+
+
 @app.post("/api/alarms/{alarm_id}/{action}")
 def act(alarm_id: str, action: str) -> dict:
     if action not in ("ack", "clear"):

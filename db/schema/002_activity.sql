@@ -30,7 +30,11 @@ SELECT a.alarm_id, a.cam_id, a.cam_name, a.zones, a.people, a.score, a.state, a.
        a.acked_at, a.acked_by, a.cleared_at, a.disposition,
        extract(epoch FROM a.published_at - a.raised_at) AS latency_s,
        extract(epoch FROM a.acked_at     - a.raised_at) AS time_to_ack_s,
-       extract(epoch FROM a.cleared_at   - a.raised_at) AS time_to_clear_s
-FROM ag_silver.alarm a;
+       -- a demo reset (site console, run_site.py reset) clears every open alarm at once: not an officer's response
+       CASE WHEN r.alarm_id IS NULL THEN extract(epoch FROM a.cleared_at - a.raised_at) END AS time_to_clear_s,
+       r.alarm_id IS NOT NULL AS demo_reset
+FROM ag_silver.alarm a
+LEFT JOIN (SELECT DISTINCT alarm_id FROM ag_silver.alarm_audit
+           WHERE action = 'cleared' AND actor = 'demo-reset') r USING (alarm_id);
 
 GRANT SELECT ON ag_gold.zone_entry, ag_gold.alarm_response TO tw_app;

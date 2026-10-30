@@ -175,8 +175,11 @@ def metrics(hours: int = 24) -> dict:
                percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM acked_at - raised_at))
                    FILTER (WHERE acked_at IS NOT NULL) AS ack_median_s,
                percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM cleared_at - raised_at))
-                   FILTER (WHERE cleared_at IS NOT NULL) AS clear_median_s
-        FROM ag_silver.alarm WHERE raised_at >= now() - interval '{h} hours' AND site_id IS NOT NULL
+                   FILTER (WHERE cleared_at IS NOT NULL AND r.alarm_id IS NULL) AS clear_median_s
+        FROM ag_silver.alarm
+        LEFT JOIN (SELECT DISTINCT alarm_id FROM ag_silver.alarm_audit  -- a demo reset is not an officer's clear
+                   WHERE action = 'cleared' AND actor = 'demo-reset') r USING (alarm_id)
+        WHERE raised_at >= now() - interval '{h} hours' AND site_id IS NOT NULL
         GROUP BY 1""")
     triage = _rows(f"""
         WITH last AS (
