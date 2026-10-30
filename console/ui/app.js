@@ -5,7 +5,10 @@ const $ = (s, el = document) => el.querySelector(s);
 const h = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour12: false });
-const since = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? `${s.toFixed(0)} s` : `${Math.floor(s / 60)} m ${Math.floor(s % 60)} s`; };
+const since = (iso) => {
+  const s = Math.max(0, (Date.now() - new Date(iso)) / 1000);
+  return s < 60 ? `${s.toFixed(0)} s` : s < 3600 ? `${Math.floor(s / 60)} m ${Math.floor(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} m`;
+};
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
 let VISION = "/api";  // camera frames come through the console (see /api/config)
@@ -366,18 +369,19 @@ function tileState(t, cam) {
   t.classList.toggle("stale", cam.state !== "live");
   const ar = camAspect(cam), zv = `${cam.zones_version}:${ar}`;  // the picture's shape arrives with its first frame
   if (t.dataset.zv !== zv) { t.style.setProperty("--ar", ar); $(".zones", t).innerHTML = zoneMarkup(cam.zones, { ar }); t.dataset.zv = zv; }
-  // hold the highlight briefly: one missed detection frame shouldn't make the tile flicker
-  const n = cam.state === "live" ? cam.tracks || 0 : 0, hold = (seenAt[cam.cam] ||= { at: 0, n: 0 });
+  // Only people inside a zone are counted (user, 2026-10-29): everyone else in the picture is not the officer's
+  // concern. Held briefly so one missed detection frame doesn't make the count flicker.
+  const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
+  const n = lit && a ? a.inside : 0, hold = (seenAt[cam.cam] ||= { at: 0, n: 0 });
   if (n > 0) { hold.at = Date.now(); hold.n = n; }
   const seen = Date.now() - hold.at < 1500;
   t.classList.toggle("seen", seen);
-  if (seen) $(".people span", t).textContent = `${hold.n} ${hold.n === 1 ? "person" : "people"} in view`;
+  if (seen) $(".people span", t).textContent = `${hold.n} ${hold.n === 1 ? "person" : "people"} in the zone`;
   // Each badge says one thing: red banner = someone inside a zone now; amber = an alarm still to act on.
   // Hidden ones carry no text and are aria-hidden, so nothing reads a stale "occupied" off an idle tile.
-  const a = S.alarms.find((x) => x.alarm_id === S.occupied[cam.cam]);
   $(".banner", t).setAttribute("aria-hidden", String(!lit));
-  // the red tile already says "occupied": the banner adds only where and how many (the label keeps it for screen readers)
-  const where = a ? `${a.zones.join(", ")}${a.inside > 1 ? ` · ${a.inside} inside` : ""}` : "";
+  // the red tile already says "occupied", and the count says how many: the banner adds only where
+  const where = a ? a.zones.join(", ") : "";
   $(".banner-text", t).textContent = lit ? where || "Zone occupied" : "";
   $(".banner", t).setAttribute("aria-label", lit ? `Zone occupied${where ? ": " + where : ""}` : "");
   const unclosed = S.alarms.some((x) => x.cam_id === cam.cam && x.state !== "CLEARED");
@@ -492,7 +496,11 @@ const STATE_LABEL = { NEW: "New", ACKNOWLEDGED: "Acknowledged", CLEARED: "Cleare
 // alarm.people counts tracked people who entered a zone while the alarm was open, not distinct individuals:
 // someone who leaves view and returns, or whose tracking restarts, counts again.
 const ENTRIES_TIP = "Each time a tracked person entered a zone while this alarm was open. Someone who leaves view and comes back, or whose tracking restarts, counts again.";
-const entries = (n) => `${n} zone ${n === 1 ? "entry" : "entries"} since raised`;
+// What was detected, as the triage rule put it at the moment it assessed the alarm (user, 2026-10-29: an alarm
+// that needs review is a point in time; what happens in the zone afterwards doesn't change what was seen).
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+const detected = (a) => a.triage?.priority && a.triage.rule ? cap(a.triage.rule) : "Person in protected zone";
+const hasClip = (a) => !!a.clip || (S.clips_here || []).includes(a.alarm_id);
 function card(a) {
   const c = h("div", `card ${a.state}`);
   c.dataset.id = a.alarm_id;
@@ -501,9 +509,11 @@ function card(a) {
       <div class="tags"><span class="tag ${a.state}">${STATE_LABEL[a.state]}</span>${triChip(a.triage)}</div>
       <div class="t">${esc(a.cam_name)}</div>
       <div class="meta">${esc(a.cam_id.replace("cam", "Cam "))} · ${esc(a.zones.join(", "))}</div>
-      <div class="meta" title="${ENTRIES_TIP}">${a.occupied ? `<b>${a.inside} inside now</b>` : "Nobody inside now"} · ${entries(a.people)}</div>
-      <div class="mono">Raised ${fmtTime(a.raised_at)}${a.state !== "CLEARED" ? " · open " + since(a.raised_at) : ""}</div>
-      ${a.triage?.reasons?.length ? `<div class="meta tri-why">${esc(a.triage.reasons[0])}</div>` : ""}
+      <div class="meta what">${esc(detected(a))}</div>
+      <div class="mono">Detected ${fmtTime(a.raised_at)}${a.state !== "CLEARED" ? " · " + since(a.raised_at) + " ago" : ""}</div>
+      ${a.occupied ? `<div class="meta"><b>${a.inside} ${a.inside === 1 ? "person" : "people"} in the zone now</b></div>` : ""}
+      <div class="views">${hasClip(a) ? `<button class="lnk" data-open="${a.alarm_id}" data-tab="clip" title="The camera's own video of the alarm">▶ Play clip</button>` : ""}
+        <button class="lnk" data-open="${a.alarm_id}" data-tab="live" title="The camera now">● Live view</button></div>
       ${trailLine(a)}
       <div class="acts">
         ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
@@ -619,29 +629,54 @@ function toast(a, why) {
 }
 
 /* ---------- modal ---------- */
-function openModal({ cam, alarm }) {
+// The alarm view: what was recorded and the camera now, one click apart (user, 2026-10-29). An alarm that
+// needs review opens on its clip when there is one; otherwise, and for a camera, on the live picture.
+let modalTab = "live";
+function openModal({ cam, alarm, tab }) {
   modalAlarm = alarm || null;
   modalCam = cam || S.alarms.find((a) => a.alarm_id === alarm)?.cam_id;
   const c = S.cameras.find((x) => x.cam === modalCam); if (!c) return;
+  const al = alarm && S.alarms.find((a) => a.alarm_id === alarm);
+  modalTab = tab || (al && hasClip(al) && !isRoutine(al) ? "clip" : "live");
   const body = $("#modal-body");
   body.innerHTML = "";
-  const t = makeTile(c, true); t.id = "modal-tile"; body.appendChild(t);
+  const left = body.appendChild(h("div", "mleft"));
+  left.appendChild(h("div", "mtabs")).id = "modal-tabs";
+  const t = makeTile(c, true); t.id = "modal-tile"; left.appendChild(t);
+  left.appendChild(h("div", "mclip")).id = "modal-clip";
   // The side panel is redrawn on every push, except the clip slot: a redraw would restart a playing clip
   const side = body.appendChild(h("div", "side")); side.id = "modal-side";
-  for (const id of ["modal-top", "modal-clip", "modal-bottom"]) side.appendChild(h("div")).id = id;
+  for (const id of ["modal-top", "modal-bottom"]) side.appendChild(h("div")).id = id;
   $("#modal").hidden = false;
   renderModal();
 }
 // The alarm's stored clip (clips.py): kept for alarms that need review, read back from the data lake on play.
 // Redrawn only when the alarm or its clip changes, so a clip keeps playing while the alarm updates.
+// The clip plays from the site's memory while the site still holds it (cut, or waiting for the link), else from
+// the data lake. Redrawn only when the alarm or its clip changes, so a clip keeps playing while the alarm updates.
 function renderClip(a) {
-  const box = $("#modal-clip"); if (!box) return;
-  const key = a?.clip ? a.alarm_id : "";
+  const box = $("#modal-clip"), tabs = $("#modal-tabs"); if (!box || !tabs) return;
+  const ready = !!a && hasClip(a), key = a ? `${a.alarm_id}:${ready}:${a.clip ? 1 : 0}` : "";
   if (box.dataset.key === key) return;
   box.dataset.key = key;
-  box.innerHTML = key ? `<div class="clip"><div class="clip-h">Recorded clip <span>${a.clip.seconds} s from ${fmtTime(a.clip.start)}</span></div>
-    <video controls preload="none" playsinline poster="/api/alarms/${a.alarm_id}/crop.jpg" src="/api/alarms/${a.alarm_id}/clip.mp4"></video>
-    <div class="clip-f">Kept in the data lake: alarms that need review keep a clip of their first moments. Loading can take a few seconds.</div></div>` : "";
+  if (!a) { tabs.innerHTML = ""; modalTab = "live"; box.innerHTML = ""; showModalTab(); return; }
+  const span = a.clip ? `${a.clip.seconds} s from ${fmtTime(a.clip.start)}` : "";
+  const notYet = Date.now() - new Date(a.raised_at) < 60000
+    ? "The clip is cut about 15 s after the alarm: it covers 5 s before to 15 s after."
+    : "No clip for this alarm: clips are kept for alarms that need review.";
+  tabs.innerHTML = `<button class="${modalTab === "clip" ? "on" : ""}" data-mtab="clip" ${ready ? "" : "disabled"} title="${ready ? "" : esc(notYet)}">▶ Recorded clip${span ? ` <span>${span}</span>` : ""}</button>
+    <button class="${modalTab === "live" ? "on" : ""}" data-mtab="live">● Live now</button>`;
+  box.innerHTML = ready ? `<video controls preload="metadata" playsinline poster="/api/alarms/${a.alarm_id}/crop.jpg" src="/api/alarms/${a.alarm_id}/clip.mp4"></video>
+    <div class="clip-f">${a.clip ? "Kept in the data lake as evidence." : "Held at this site; it goes to the data lake when the alarm needs review and the link allows."} Detected ${fmtTime(a.raised_at)}.</div>`
+    : `<p class="muted">${esc(notYet)}</p>`;
+  if (!ready && modalTab === "clip") modalTab = "live";
+  showModalTab();
+}
+function showModalTab() {
+  const tile = $("#modal-tile"), box = $("#modal-clip"); if (!tile || !box) return;
+  tile.hidden = modalTab !== "live"; box.hidden = modalTab !== "clip";
+  for (const b of document.querySelectorAll("#modal-tabs [data-mtab]")) b.classList.toggle("on", b.dataset.mtab === modalTab);
+  if (modalTab === "live") box.querySelector("video")?.pause();
 }
 function closeModal() { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; modalAlarm = modalCam = null; }
 $("#modal-close").onclick = closeModal;
@@ -663,7 +698,7 @@ function renderModal() {
   if (!a) {
     bottom.innerHTML = "";
     top.innerHTML = `<h3>${esc(c.name)}</h3>${rows([["Camera", c.cam.replace("cam", "Cam ")], ["Picture", c.mode === "ir" ? "Thermal" : "Day"],
-      ["People in view", c.tracks], ["Zones", (c.zones || []).map((z) => esc(z.name)).join(", ") || "none"]])}
+      ["Zones",(c.zones || []).map((z) => esc(z.name)).join(", ") || "none"]])}
       <p class="hedge">No open alarm on this camera.</p>
       ${tech([["Frame rate", `${c.fps} fps`], ["Person detector", `${c.det_ms} ms per frame`]])}`;
     reopen();
@@ -674,14 +709,17 @@ function renderModal() {
       ${a.state === "NEW" ? `<button class="btn primary" data-act="ack" data-id="${a.alarm_id}">Acknowledge</button>` : ""}
       ${a.state !== "CLEARED" ? `<button class="btn warn" data-act="clear" data-id="${a.alarm_id}">Clear</button>` : ""}
     </div>
+    <p class="what-big">${esc(detected(a))}</p>
     ${rows([["Camera", `${a.cam_id.replace("cam", "Cam ")} · ${esc(a.cam_name)}`], ["Zone", esc(a.zones.join(", "))],
-      ["Raised", fmtTime(a.raised_at)], ["Inside the zone now", a.inside], [`<span title="${ENTRIES_TIP}">Zone entries since raised ⓘ</span>`, a.people]])}
+      ["Detected", fmtTime(a.raised_at)], ...(a.triage?.at && a.triage.priority ? [["Assessed", fmtTime(a.triage.at)]] : []),
+      ["In the zone now", a.inside ? `${a.inside} ${a.inside === 1 ? "person" : "people"}` : "nobody"]])}
+    ${a.triage?.later ? `<p class="later">A later look at ${fmtTime(a.triage.later.at)} found ${esc(a.triage.later.rule)}. The ${esc(a.triage.priority)} assessment stands: it is about the moment it was made.</p>` : ""}
     ${triageBox(a)}
     <img class="crop" src="/api/alarms/${a.alarm_id}/crop.jpg?v=${a.score}" alt="best view of the person">
     ${trailFull(a)}
     <p class="hedge">${a.mode === "ir" ? "Thermal camera: clothing colour is not observable and is reported as unknown." : "Clothing description: not available in this demo."} The system describes; it never identifies.</p>`;
   bottom.innerHTML = `<div class="audit">${a.audit.map((x) => `<div><span class="at">${fmtTime(x.at)}</span><span>${esc(x.action)} · ${esc(x.by)}${x.note ? " — " + esc(x.note) : ""}</span></div>`).join("")}</div>
-    ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`],
+    ${tech([["Alarm", a.alarm_id], ["Incident", esc(a.incident_id)], [`<span title="${ENTRIES_TIP}">Zone entries since raised ⓘ</span>`, a.people], ["Alarm latency", `${a.latency_s.toFixed(2)} s`], ["Confidence", a.score.toFixed(2)], ["Height in frame", `${a.box_h_px} px`],
       ...(a.triage?.priority ? [["Triage", `run ${a.triage.runs} · ${(a.triage.ms / 1000).toFixed(1)} s${a.triage.prior && a.triage.prior !== a.triage.priority ? ` · was ${a.triage.prior}` : ""}`],
         ...(a.triage.notes || []).map((n) => ["Triage check", esc(n)])] : [])])}`;
   reopen();
@@ -705,7 +743,9 @@ document.addEventListener("click", async (e) => {
     return;
   }
   const o = e.target.closest("[data-open]");
-  if (o) { e.stopPropagation(); openModal({ alarm: o.dataset.open }); return; }
+  if (o) { e.stopPropagation(); openModal({ alarm: o.dataset.open, tab: o.dataset.tab }); return; }
+  const tb = e.target.closest("[data-mtab]");
+  if (tb) { e.stopPropagation(); if (!tb.disabled) { modalTab = tb.dataset.mtab; showModalTab(); } return; }
   const cardEl = e.target.closest(".card");
   if (cardEl) openModal({ alarm: cardEl.dataset.id });
 }, true);

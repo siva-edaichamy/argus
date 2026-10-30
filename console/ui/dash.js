@@ -379,6 +379,20 @@ function briefAge() {  // ticks between polls so the age never freezes
   el.title = "The hour this briefing covers, and how long ago it was written. Live alarms are in the list above.";
 }
 setInterval(briefAge, 15000);
+// The last hour as four numbers, from the facts the code computed (never from the model's words).
+function briefTiles(f) {
+  const lh = f.last_hour || {}, busy = f.busiest_camera_last_hour;
+  const hand = (f.possible_handoffs_last_hour || []).reduce((n, x) => n + (x.count || 0), 0);
+  const cam = busy ? busy.camera.split(" ")[0] : null;
+  const tile = (v, label, ref, tip) => `<button class="bt" data-briefref="${ref}" title="${esc(tip)}"><b>${v ?? "—"}</b><span>${label}</span></button>`;
+  const off = f.cameras_not_live || [];
+  return `<div class="brief-tiles">
+    ${tile(num(lh.alarms_raised), "alarms raised", "", "Alarms raised in the last hour: open Activity")}
+    ${tile(num(lh.zone_entries), "zone entries", "", "People entering a zone in the last hour: open Activity")}
+    ${tile(busy ? esc(cam.replace("cam", "Cam ")) : "—", busy ? `busiest · ${num(busy.zone_entries)} entries` : "busiest camera", cam || "", busy ? `${busy.camera}: open its activity` : "No zone entries in the last hour")}
+    ${tile(num(hand), "possible handoffs", "", "People possibly followed between cameras in the last hour: open Activity")}
+  </div>${off.length ? `<p class="hedge">Not live: ${off.map(esc).join(", ")}</p>` : ""}`;
+}
 async function loadBrief() {
   clearTimeout(briefTimer);
   let d = null;
@@ -389,9 +403,13 @@ async function loadBrief() {
     card.classList.toggle("busy", !!d.busy);
     briefLast = d;
     if (d.busy) $("#brief-at").textContent = "updating…"; else briefAge();
-    $("#brief-body").innerHTML = d.text ? md(d.text) + (d.error ? `<p class="hedge">${esc(d.error)} Showing the last briefing.</p>` : "")
-      : d.error ? `<p class="hedge">${esc(d.error)}</p>`
-      : `<p class="muted"><span class="thinking"><i></i><i></i><i></i></span> Reading the last hour…</p>`;
+    // Metrics first, the written summary one level down (user, 2026-10-29: the card was too busy). Each tile
+    // opens Activity on what it counts. A fold that was open stays open across polls.
+    const wasOpen = $("#brief-body details")?.open;
+    const sum = d.text ? md(d.text) : d.error ? "" : `<p class="muted"><span class="thinking"><i></i><i></i><i></i></span> Reading the last hour…</p>`;
+    $("#brief-body").innerHTML = (d.facts ? briefTiles(d.facts) : "")
+      + (d.error ? `<p class="hedge">${esc(d.error)}${d.text ? " Showing the last briefing." : ""}</p>` : "")
+      + (sum ? (d.facts ? `<details class="brief-sum"${wasOpen ? " open" : ""}><summary>Summary</summary>${sum}</details>` : sum) : "");
   } else if (d) card.hidden = true;
   briefTimer = setTimeout(loadBrief, d && d.busy ? 4000 : 30000);
 }
@@ -401,5 +419,8 @@ $("#brief-refresh").onclick = async () => {
   setTimeout(loadBrief, 1500);
 };
 $("#brief-more").onclick = () => { $("#askbar-input").focus(); };
-$("#brief-body").addEventListener("click", (e) => { const c = e.target.closest("[data-camref]"); if (c) openCam(c.dataset.camref); });
+$("#brief-body").addEventListener("click", (e) => {
+  const c = e.target.closest("[data-camref]"); if (c) { openCam(c.dataset.camref); return; }
+  const t = e.target.closest("[data-briefref]"); if (t) openCam(t.dataset.briefref || null, 60);
+});
 loadBrief();

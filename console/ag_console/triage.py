@@ -15,7 +15,8 @@ The model does not pick the priority. In testing (2026-10-26) it both under-rate
 over-rated a busy 24/7 forecourt by reading foot traffic as repeat visits: the shift briefing's lesson again
 (agent.Briefing). Code decides, the model looks and words.
 A run starts a few seconds after the alarm is raised, again when a handoff touches it, and once more if
-someone is still inside 45 s later: at most MAX_RUNS per alarm.
+someone is still inside 45 s later: at most MAX_RUNS per alarm. A later run can raise the priority but never
+lower a Review or Urgent: that assessment is about the moment it was made, and stands until the alarm is cleared.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from .agent import _chat
 log = logging.getLogger(__name__)
 
 PRIORITIES = ("Routine", "Review", "Urgent")
+RANK = {p: i for i, p in enumerate(PRIORITIES)}
 MAX_RUNS = 3
 LINK_RETRY_S = 15.0  # a site whose link is down asks again this often
 LINK_DOWN = ("The language model is at the operations centre, and this site's link to it is down. "
@@ -236,10 +238,19 @@ class Triage(threading.Thread):
         facts = self.facts(a)
         res = self.assess(facts, seen)
         self.runs += 1
+        now_iso = datetime.now(UTC).isoformat()
+        if RANK.get(prev.get("priority"), 0) > RANK[res["priority"]]:
+            # Never lowered (user decision 2026-10-29): Review or Urgent is about the moment it was assessed. A
+            # person who has since left the zone, or the view, still needs looking at; the later look is kept
+            # beside the assessment, which stands until the security officer clears the alarm.
+            self.book.set_triage(alarm_id, {
+                **prev, "status": "done", "runs": prev.get("runs", 0) + 1,
+                "later": {"priority": res["priority"], "rule": res["rule"], "seen": seen, "at": now_iso}})
+            return
         # the officer's verdict stands while the priority does; a changed priority asks again
         same = prev.get("priority") == res["priority"]
         self.book.set_triage(alarm_id, {
-            "status": "done", **res, "seen": seen, "facts": facts, "at": datetime.now(UTC).isoformat(),
+            "status": "done", **res, "seen": seen, "facts": facts, "at": now_iso,
             "runs": prev.get("runs", 0) + 1, "ms": round((time.perf_counter() - t0) * 1000),
             "model": self.cfg()["model"], "prior": prev.get("priority"),
             **{k: prev.get(k) if same else None for k in ("verdict", "verdict_by", "verdict_at")},

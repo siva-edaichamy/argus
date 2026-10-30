@@ -59,6 +59,7 @@ class ClipKeeper(threading.Thread):
         self._held: dict[str, dict] = {}    # alarm_id -> {"data", "start", "end", "at"}
         self._done: set[str] = set()        # stored, dropped or missed: never looked at again
         self._cache: OrderedDict[str, bytes] = OrderedDict()
+        self._pending: dict[str, bytes] = {}  # queued for the lake (or waiting for the link): playable meanwhile
         # Uploads run on their own thread: one can take a minute on a slow link, and cutting the next camera's
         # clip must not wait for it, or that clip's start leaves ag-vision's buffer.
         self._uploads: queue.Queue[tuple[dict, dict]] = queue.Queue()
@@ -115,7 +116,10 @@ class ClipKeeper(threading.Thread):
             keep = self._needs_review(a, now - raised)
             if keep:
                 self._done.add(aid)
-                self._uploads.put((a, self._held.pop(aid)))
+                h = self._held.pop(aid)
+                with self._lock:
+                    self._pending[aid] = h["data"]
+                self._uploads.put((a, h))
             elif keep is False and (a["state"] == "CLEARED" or now - raised > HOLD_S):
                 self._drop(aid, "routine")
 
@@ -149,6 +153,11 @@ class ClipKeeper(threading.Thread):
             while not self.link_up():  # held in memory until the link returns; the cut is already done
                 time.sleep(2)
             self._store(*item)
+            aid = item[0]["alarm_id"]
+            with self._lock:  # stored: the cache keeps it for replay; not stored: keep it playable here a while
+                data = self._pending.pop(aid, None)
+            if data is not None and aid not in self._cache:
+                self._remember(aid, data)
 
     @property
     def uploading(self) -> int:
@@ -200,6 +209,18 @@ class ClipKeeper(threading.Thread):
             self._cache.move_to_end(aid)
             while len(self._cache) > CACHE:
                 self._cache.popitem(last=False)
+
+    def local(self, aid: str) -> bytes | None:
+        """The clip if this site still holds it: cut and waiting for a decision, queued for the lake, or recent."""
+        with self._lock:
+            data = self._pending.get(aid) or self._cache.get(aid)
+        if data is None and (h := self._held.get(aid)) is not None:
+            data = h["data"]
+        return data
+
+    def local_ids(self) -> list[str]:
+        with self._lock:
+            return [*self._pending, *self._cache, *list(self._held)]
 
     def video(self, aid: str) -> bytes | None:
         """A stored clip: from memory if recent, else read back from HDFS through PXF."""

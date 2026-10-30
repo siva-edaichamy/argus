@@ -140,6 +140,7 @@ def _state() -> dict:
     s = book.snapshot()
     s["cameras"] = cams.cams
     s["system"] = {"vision": cams.reachable, "bus": bool(consumer and consumer.connected)}
+    s["clips_here"] = clips.local_ids()  # cut and playable at the site, stored in the lake or not yet
     if hublink.configured:
         s["hub"] = {k: hublink.status.get(k) for k in ("link", "down_for_s", "backlog", "simulated_outage")}
     return s
@@ -295,9 +296,12 @@ clips = ClipKeeper(book, cams.url_for, triage.is_alive, lambda: hublink.up)
 
 @app.get("/api/alarms/{alarm_id}/clip.mp4")
 def alarm_clip(alarm_id: str) -> Response:
-    """The alarm's stored clip, read back from the data lake (HDFS, through Greenplum)."""
-    _gp()
-    data = clips.video(alarm_id)
+    """The alarm's clip: from the site's memory if it is still here (just cut, waiting for the link, or played
+    lately), else read back from the data lake (HDFS, through Greenplum)."""
+    data = clips.local(alarm_id)
+    if data is None:
+        _gp()
+        data = clips.video(alarm_id)
     if data is None:
         raise HTTPException(404, "no clip stored for this alarm")
     return Response(data, media_type="video/mp4", headers={"Cache-Control": "private, max-age=3600"})

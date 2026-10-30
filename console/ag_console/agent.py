@@ -307,11 +307,11 @@ class Briefing(threading.Thread):
             try:
                 t0, facts_at = time.perf_counter(), datetime.now(UTC)
                 facts = self.facts()
+                # the card's metrics are these facts: they show even if the model doesn't answer
+                self.facts_used, self.facts_at = facts, facts_at
                 msg = _chat(self.agent.cfg, [{"role": "user", "content": BRIEF_PROMPT + json.dumps(facts)}], [])
                 text = (msg["choices"][0]["message"].get("content") or "").strip()
-                self.text, self.facts_used, self.error = text or None, facts, None if text else "No briefing came back."
-                if text:
-                    self.facts_at = facts_at
+                self.text, self.error = text or None, None if text else "No briefing came back."
                 self.ms = round((time.perf_counter() - t0) * 1000)
             except Exception as e:  # model host down: keep the last briefing, say why there is no new one
                 log.warning("briefing failed: %s", e)
