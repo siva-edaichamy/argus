@@ -1,6 +1,6 @@
 // Stack view: the target architecture as a project manager would draw it, with live numbers on each box.
-// Hub and spoke: each site (one GPU box on VCF Edge) runs cameras to alarms on its own; the data centre (Tanzu
-// Platform on VCF) gathers, assesses and manages. Drawn as the target deployment (no Live/Planned badges), on
+// Hub and spoke: each site (one GPU box, VKS on VCF Edge) runs cameras to alarms on its own; the data centre (Tanzu
+// Platform on VCF) gathers, assesses and manages; Argo CD rolls each release out to the sites' VKS. Drawn as the target deployment (no Live/Planned badges), on
 // a fixed 1360x900 canvas that is scaled to the window; arrows are SVG, boxes are HTML.
 "use strict";
 
@@ -24,7 +24,7 @@ const ICON = {
 const W = 1360, H = 900, NH = 104;
 // Containers: [class, x, y, w, h, label, note]
 const BOXES = [
-  ["vcf", 170, 140, 690, 700, "Each site", "one GPU box · VCF Edge"],
+  ["vcf", 170, 140, 690, 700, "Each site", "VKS on VCF Edge"],
   ["app", 185, 372, 500, 196, "ag-vision", "one worker per camera"],
   ["paif", 185, 600, 500, 200, "Site GPU", "NVIDIA · Triton"],
   ["vcf", 940, 140, 405, 700, "Data centre", "the hub · Tanzu Platform on VCF"],
@@ -42,7 +42,7 @@ const NODES = {
   det: [365, 664, 150, "ai", "chip", "Vision models", "RF-DETR · OSNet-AIN", "On the site GPU"],
   up: [705, 664, 140, "", "flow", "Uplink", "Store and forward", "Alarms first"],
   hop: [1100, 12, 220, "", "user", "Operations centre", "Every site on one page", "At the data centre"],
-  hub: [1150, 190, 180, "", "bell", "Operations centre app", "Fleet · alarms · metrics", "Rings · bandwidth caps"],
+  hub: [1150, 190, 180, "", "bell", "Operations centre app", "Fleet · alarms · metrics", "Release rings · caps"],
   gem: [955, 190, 180, "", "bolt", "GemFire", "Live view of every site", "In-memory"],
   hrmq: [955, 400, 180, "", "bus", "Tanzu RabbitMQ", "Every site's events", "Kept 14 days"],
   tri: [955, 530, 180, "ai", "tri", "Triage agent", "Routine · Review · Urgent", "Code rule · model words"],
@@ -61,7 +61,7 @@ const EDGES = [
   ["bell", "alert", true, [[775, 430], [775, 300], [530, 300]], ["Alarms · zone settings"], 650, 292, "middle"],
   ["det", "infer", true, [[440, 534], [440, 664]], ["Frames → people"], 449, 602, "start"],
   ["up", "flow", false, [[775, 534], [775, 664]], ["Every event"], 784, 602, "start"],
-  ["wan", "flow", true, [[845, 716], [905, 716], [905, 452], [955, 452]], ["Events, alarms first →", "← Fleet settings"], 775, 792, "middle"],
+  ["wan", "flow", true, [[845, 716], [905, 716], [905, 452], [955, 452]], ["Events, alarms first →", "← Fleet settings, releases"], 775, 792, "middle"],
   ["tri", "infer", true, [[530, 248], [890, 248], [890, 582], [955, 582]], ["Triage · briefing · Ask · Activity"], 710, 240, "middle"],
   ["trillm", "infer", true, [[1045, 634], [1045, 700]], [], 0, 0, ""],
   ["scdf", "flow", false, [[1135, 452], [1150, 452]], [], 0, 0, ""],
@@ -100,18 +100,19 @@ const MODELS = [
 
 // What happens where (the panels under the diagram). Keep in step with CLAUDE.md "When a site's link is down".
 const WHERE = [
-  ["At each site", "One GPU box per facility, on VCF Edge. It needs nothing from the data centre to raise an alarm.", [
+  ["At each site", "One GPU box per facility, running VKS on VCF Edge. It needs nothing from the data centre to raise an alarm.", [
     "Cameras to an alarm in about a second: people found on the site GPU, followed, checked against zones.",
     "The security officer acknowledges and clears here: the alarm queue, the wall, following across cameras.",
     "Seven days of events on the site's own RabbitMQ. A restarted console rebuilds its open alarms from them.",
     "Fingerprints for following live in memory for one walking window and never leave the site.",
     "The uplink sends every event to the data centre as it happens, alarms first, and holds them while the link is down.",
+    "Every part runs on the site's own Kubernetes (VKS), which restarts anything that stops, with or without the link.",
   ]],
   ["At the data centre", "Tanzu Platform on VCF: one place that gathers, assesses and manages every site.", [
     "The language model: triage of each alarm, the shift briefing, and Ask.",
     "The record: every event and decision in Greenplum, alarm clips in the data lake. Activity reads it.",
     "The operations centre: every site's link, cameras and open alarms; alarms and metrics across sites.",
-    "Fleet management: release rings and bandwidth caps, which each site pulls when its link allows.",
+    "Fleet management: Argo CD rolls each release out to the sites' VKS from Git, one ring at a time (canary, early, broad); bandwidth caps per site.",
     "GemFire keeps the live view of every site in memory; Data Flow streams events into the warehouse.",
   ]],
 ];
@@ -127,7 +128,7 @@ const ABOUT = {
   det: ["Vision models", "Site, GPU", "RF-DETR finds people (Roboflow, US, Apache-2.0). OSNet-AIN turns a few crops of a person into an appearance fingerprint for following between cameras (QMUL, UK). Fingerprints stay in memory for one walking window and never leave the site.", "Unaffected."],
   up: ["Uplink", "Site", "Store and forward. Reads the site's streams from where it last stopped and sends them to the data centre, alarms first, then handoffs, zone events and tracks. Each message counts as sent only when the data centre confirms it, so an outage or restart resumes exactly where it stopped. Sends a heartbeat every 5 s and reads the fleet settings back.", "Holds every event and counts the backlog. When the link returns it drains, alarms first: nothing lost or doubled."],
   hop: ["Operations centre", "Data centre", "The people who look after every site: which sites are linked, open alarms across sites, response times, and which release each site runs.", "Sees the site as down, then out of contact after 20 s without a heartbeat."],
-  hub: ["Operations centre app", "Data centre", "One page for every site. Fleet: each site's link, cameras, open alarms, backlog and release. Alarms across sites with triage priority. Metrics: alarms per hour, time to acknowledge and clear, triage mix, link uptime. Management: release rings and bandwidth caps, with a change log.", "Shows the site's last report and how long it has been silent."],
+  hub: ["Operations centre app", "Data centre", "One page for every site. Fleet: each site's link, cameras, open alarms, backlog and release. Alarms across sites with triage priority. Metrics: alarms per hour, time to acknowledge and clear, triage mix, link uptime. Management: release rings and bandwidth caps, with a change log. Setting a ring's release is a commit to Git: Argo CD rolls it out to that ring's sites, with rollback.", "Shows the site's last report and how long it has been silent. Argo CD finishes a rollout to the site when it returns."],
   gem: ["GemFire", "Data centre", "Keeps the live view of every site in memory (open alarms, link state), so the operations centre answers instantly without querying the warehouse.", "Holds the site's last known state."],
   hrmq: ["Tanzu RabbitMQ", "Data centre", "Receives every site's events on one stream, kept 14 days, each tagged with its site. Also carries the fleet settings back out: every site reads the latest from it, so nothing is pushed into a site.", "Receives the site's backlog when it reconnects."],
   tri: ["Triage agent", "Data centre", "An advisory priority on each alarm: Routine, Review or Urgent. The model looks at the crop (a person? moving how?), a fixed rule in code sets the priority, and the model words the reasons. It orders the security officer's queue but never hides, acknowledges or clears an alarm.", "Does not run. The alarm stays in Needs review, says why, and is triaged when the link returns."],
@@ -149,7 +150,8 @@ const ALARM_STEPS = [
 ];
 // What stands in for the target today. Keep in step with CLAUDE.md "Dev deployment today".
 const DEMO_TODAY = [
-  ["The two sites", "One workstation stands in for both sites' GPU boxes, with one RTX GPU shared, and recorded MEVA footage (CC-BY-4.0, Kitware and IARPA) as the cameras."],
+  ["The two sites", "One workstation stands in for both sites' GPU boxes, with one RTX GPU shared, and recorded MEVA footage (CC-BY-4.0, Kitware and IARPA) as the cameras. A script starts their processes; VKS is not used yet."],
+  ["Releases", "Applied to the two sites by hand. The rings and the release each should run are live; Argo CD rolling them out to each site's VKS is the target."],
   ["Eight more sites", "Simulated, and marked so: they send heartbeats only, so no alarm or metric comes from them."],
   ["Data centre", "Tanzu Platform, with the operations centre, its ingest and the simulated sites running on it."],
   ["Data Flow", "A small ingest app on Tanzu Platform does its job until the Data Flow processors are built."],
@@ -162,6 +164,17 @@ const LINK_DOWN = [
   ["Triage", "Waits: the alarm stays in Needs review and says why"],
   ["Shift briefing, Ask, Activity, zone editing", "Say they need the link"],
   ["Events", "Kept at the site, sent alarms first when the link returns: nothing lost or doubled"],
+  ["A part of the site that stops", "Restarted by the site's own VKS"],
+  ["A new release", "Waits; the site keeps running the one it has, and Argo CD finishes the rollout when the link returns"],
+];
+// How a release reaches a site (target: Argo CD, GitOps). Keep in step with CLAUDE.md "Releases". [where, title, what]
+const RELEASE_STEPS = [
+  ["Data centre", "Build", "Each Argus app is a container image, built once. Its Kubernetes manifests live in Git beside the code."],
+  ["Data centre", "Set a ring's release", "Set or Promote in the operations centre is a commit to Git: this ring's sites run this version."],
+  ["Over the WAN", "Copy the images", "The images go to each site's own registry (Harbor) first, so the rollout itself needs nothing from the WAN."],
+  ["Data centre", "Argo CD syncs", "Argo CD sees the commit and applies it to the VKS of each site in the ring."],
+  ["Site", "Roll out", "The site's VKS starts the new version beside the old one and switches over when it passes its health check."],
+  ["Site", "Report", "If the new version fails its check, the old one keeps running and Argo CD marks the site degraded; rolling back is a revert in Git. The heartbeat reports the release the site runs."],
 ];
 
 const ST = { rows: null, agent: null, rate: null, hist: [], lastEvents: null, lastTriage: null, timer: null };
@@ -231,12 +244,19 @@ function buildStack() {
       <ul>${items.map((t) => `<li>${t}</li>`).join("")}</ul></div>`).join("")}
       <div class="panel"><h3>Between the site and the data centre</h3><p class="note">One link per site, which may be slow or drop for hours.</p>
         <ul><li><b>Up:</b> every event, as it happens, alarms first. The site counts a message sent only when the data centre confirms it, so an outage or a restart resumes exactly where it stopped.</li>
-          <li><b>Down:</b> the fleet settings: each site's release ring, the release that ring should run, and a bandwidth cap. Sites pull them; nothing is pushed into a site.</li>
+          <li><b>Down:</b> the fleet settings (each site's release ring and a bandwidth cap), which sites pull; and new releases: Argo CD copies the images to the site's own registry (Harbor), then rolls them out on its VKS, one ring at a time.</li>
           <li><b>While linked:</b> the site console asks the data centre for triage, the briefing, Ask and Activity, and uploads alarm clips.</li>
           <li><b>Every 5 s:</b> a heartbeat with the site's cameras, backlog and release. The operations centre calls a site out of contact after 20 s without one.</li></ul></div>
       <div class="panel"><h3>When a site's link drops <span class="legend" id="link-now"></span></h3>
         <table class="tbl">${LINK_DOWN.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join("")}</table>
         <p class="note">Measured on this demo: a 60 s outage with alarms raised during it; every event reached the record exactly once.</p></div></div>
+    <div class="panel rel-how"><h3>How a release reaches a site <span class="legend">Argo CD (GitOps), one ring at a time</span></h3>
+      <ol class="rel-flow">${RELEASE_STEPS.map(([w, k, t]) => `<li><span class="rel-at ${w === "Site" ? "" : w === "Data centre" ? "dc" : "wan"}">${w}</span>
+        <b>${k}</b><p>${t}</p></li>`).join("")}</ol>
+      <div class="rel-foot">
+        <div><b>Rings.</b> Canary first, a site or two. When they report the new release healthy, <i>Promote</i> moves it to early, then broad. A bad release stops at canary.</div>
+        <div><b>Link down.</b> Nothing changes at that site: it keeps the release it has. Argo CD finishes the rollout when the link returns, from images already copied.</div></div>
+      <p class="note">Argo CD needs Kubernetes: it runs on a VKS cluster at the data centre and deploys only to Kubernetes, which is why every app at a site is a container on the site's VKS.</p></div>
     <div class="panel tri-how"><h3>How an alarm is triaged <span class="legend">advisory, off the alarm path: the alarm is already on screen</span></h3>
       <div class="tri-steps">${TRIAGE_STEPS.map(([k, t], i) => `<div><b><i>${i + 1}</i>${k}</b><p>${t}</p></div>`).join("")}</div>
       <table class="tbl tri-rules">${TRIAGE_RULES.map(([p, r]) => `<tr><td>${triChip({ priority: p })}</td><td>${r}</td></tr>`).join("")}</table>

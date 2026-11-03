@@ -693,6 +693,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .where li + li { margin-top: 5px; }
 .where .tbl td { font-size: 13px; vertical-align: top; }
 @media (max-width: 1300px) { .where { grid-template-columns: 1fr; } }
+/* how a release reaches a site: six steps left to right, an arrow between each */
+.rel-how { margin-bottom: 14px; }
+.rel-flow { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 22px; }
+.rel-flow li { position: relative; background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 10px; padding: 10px 12px; }
+.rel-flow li + li::before { content: "→"; position: absolute; left: -18px; top: 50%; transform: translateY(-50%); color: var(--on-ground-2); font-size: 15px; }
+.rel-flow b { display: block; font-size: 14px; margin-top: 4px; }
+.rel-flow p { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--on-ground-2); }
+.rel-at { font: 600 11px var(--mono); color: var(--dos-gold); } .rel-at.dc { color: var(--seen); } .rel-at.wan { color: var(--on-ground-2); }
+.rel-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 13.5px; line-height: 1.5; }
+@media (max-width: 1300px) { .rel-flow { grid-template-columns: repeat(3, 1fr); } .rel-flow li:nth-child(4)::before { display: none; } }
+@media (max-width: 860px) { .rel-flow, .rel-foot { grid-template-columns: 1fr; } .rel-flow li::before { display: none; } }
 
 /* ---------- Ask bar (header) ---------- */
 .askbar { flex: 1 1 340px; min-width: 200px; max-width: 520px; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 14px;
