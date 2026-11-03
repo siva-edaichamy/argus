@@ -352,7 +352,7 @@ Rejected or excluded:
 
 **A new lab** (someone else's machine): `docs/lab-setup.md`, driven by `scripts/lab_setup.py` (stdlib only; steps `env rabbit venvs footage db check start`, or `all`). It sets up the standalone mode. The inference server (Triton serving `rfdetr`, optional `osnet_ain`, optional language model) is the lab's own dependency; the guide states the interface Argus expects. Keep it in step when a service, variable or setup step changes.
 
-Python venvs live **outside OneDrive** at `%LOCALAPPDATA%\argus\venvs\{vision,console,reid}`. Set `UV_PROJECT_ENVIRONMENT` before `uv sync`.
+Python venvs live **outside the repo** at `%LOCALAPPDATA%\argus\venvs\{vision,console,reid}`. Set `UV_PROJECT_ENVIRONMENT` before `uv sync`.
 
 ```bash
 # once: footage, schema, the site broker (adds AG_SITE_RABBIT_URI to .env)
@@ -409,7 +409,7 @@ Other variables: `AG_CLIP_BUFFER_S`, `AG_CLIP_PRE_S`, `AG_CLIP_POST_S`, `AG_CLIP
 - **Browsers allow about 6 connections per host.** Long-lived streams (MJPEG) starve the 7th tile. Pull frames instead.
 - **An open console tab keeps old JavaScript** across an update. The UI is served `no-cache`; a hard refresh fixes older tabs.
 - **ag-vision replays the last zone config at startup.** After renaming a camera ID, re-publish the config before starting ag-vision, or old zones land on the new ID.
-- **OneDrive locks files mid-write.** Keep venvs, footage, weights and uplink offsets in `%LOCALAPPDATA%`.
+- **OneDrive locked files mid-write** while the repo lived there (until 2026-11-03; it is now `C:\Users\sivae\dev\argus`). Venvs, footage, weights and uplink offsets stay in `%LOCALAPPDATA%` regardless.
 - **The foundation has no internet.** Staging hung on pypi.org. `push.py` downloads cp312 manylinux wheels into each bundle's `vendor/`, and the buildpack installs offline.
 - **The foundation's load balancer (NSX ALB) cuts off a `cf push` upload after about 500 MB** with a 503 page: a 609 MB push died at 82%. The platform keeps files it has received, so `push.py` uploads ag-cams in rounds of at most 300 MB of new video (`--no-start`), then pushes the whole app. Uploads from the workstation run at about 0.5 MB/s.
 - **An app's health check can't pass before its network policy exists**, and a policy can't name an app that doesn't exist yet: hence push `--no-start`, policies, then start. `cf push` also keeps env vars no longer in the manifest; `cf unset-env` them.
