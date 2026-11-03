@@ -361,7 +361,7 @@ uv run --no-project --with psycopg2-binary --with python-dotenv python db/apply.
 python site/run_site.py rabbit
 
 # Triton in WSL (keep a WSL session open, or the VM stops and Triton with it)
-wsl -d Ubuntu -- bash /mnt/c/Users/sivae/OneDrive/Documents/GitHub/argus/deploy/local/run_triton.sh
+wsl -d Ubuntu -- bash /mnt/c/Users/sivae/dev/argus/deploy/local/run_triton.sh
 wsl -d Ubuntu -- sleep infinity                       # keep-alive, leave running
 
 # the sites (repo .env supplies GP_*, AG_RABBIT_URI = the hub's broker, TRITON_URL, AG_LLM_*)

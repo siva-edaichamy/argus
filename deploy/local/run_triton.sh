@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Dev stand-in for the A100 inference appliance: Triton on this workstation's GPU, inside WSL Ubuntu.
-#   wsl -d Ubuntu -- bash /mnt/c/Users/sivae/OneDrive/Documents/GitHub/argus/deploy/local/run_triton.sh
+#   wsl -d Ubuntu -- bash /mnt/c/Users/sivae/dev/argus/deploy/local/run_triton.sh
 # Builds the model repository from repo configs + locally exported weights, then (re)starts Triton.
 # Ports are bound to 127.0.0.1 only (Windows reaches them through WSL localhost forwarding).
 set -euo pipefail
